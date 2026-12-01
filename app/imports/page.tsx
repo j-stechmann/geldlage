@@ -224,7 +224,9 @@ function ActiveImportCard() {
           >
             {batchRecompleted && batch.status === "completed"
               ? "Kategorisierung abgeschlossen"
-              : importHistoryStatusLabel(batch.status)}
+              : terminal || polling
+                ? importHistoryStatusLabel(batch.status)
+                : `Unbekannter Status (${batch.status})`}
           </Badge>
         </div>
         <CardDescription>
@@ -288,6 +290,11 @@ function ActiveImportCard() {
             {importErrorText(batch.error)}
           </p>
         )}
+        {!terminal && !polling ? (
+          <p className="text-sm text-muted-foreground">
+            Dieser Import-Status wird von dieser Version nicht unterstützt.
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   )

@@ -27,7 +27,7 @@
   warning toast instead of green success, an unknown-status hint is
   session-only like a terminal card, and a label/rule re-run announces
   "Kategorisierung abgeschlossen" without repeating the original import
-  counts. Persisted/upload errors render in German:
+  counts when the browser knows the prior completion. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic
   sentence (the raw detail stays in the server log). The `/imports` dropzone
   shares the global CSV-extension guard. See

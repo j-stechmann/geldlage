@@ -948,6 +948,37 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("shows the unsupported-status hint in the active card too", async () => {
+    const queued = batch({
+      id: "unknown",
+      fileName: "unknown.csv",
+      status: "queued",
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: queued }) },
+      { url: "/api/imports/unknown", json: queued },
+      { url: "/api/imports/history", json: { batches: [queued] } },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(
+      await screen.findAllByText("Unbekannter Status (queued)")
+    ).toHaveLength(2)
+    expect(
+      screen.getAllByText(
+        "Dieser Import-Status wird von dieser Version nicht unterstützt."
+      )
+    ).toHaveLength(2)
+  })
+
   it("shows a retryable error instead of an empty history after a fetch failure", async () => {
     const { calls } = stubFetch([
       { url: "/api/imports/current", json: discovery() },
@@ -4742,6 +4773,51 @@ describe("import browser store", () => {
     const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
     expect(ids).not.toContain("batch-a")
     expect(ids).toContain("batch-b")
+  })
+
+  it("lets a later re-dismissal win over a frozen tombstone", () => {
+    vi.stubGlobal(
+      "sessionStorage",
+      readableButUnwritableStorage({
+        [DISMISSED_KEY_1]: JSON.stringify({
+          version: 1,
+          savedAt: 1,
+          entries: [{ id: "batch-a", completedAt: null }],
+        }),
+        [`geldlage.import.dismissed-removed.${STORAGE_ID_1}`]: JSON.stringify({
+          version: 1,
+          savedAt: 10,
+          ids: { "batch-a": 10 },
+        }),
+      }).storage
+    )
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-a", completedAt: null }])
+
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).toContain("batch-a")
+  })
+
+  it("lets a later cross-tab dismissal win over an older tombstone", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 20,
+        entries: [{ id: "batch-a", completedAt: null }],
+      })
+    )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 10, entries: [] })
+    )
+    sessionStorage.setItem(
+      `geldlage.import.dismissed-removed.${STORAGE_ID_1}`,
+      JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-a": 10 } })
+    )
+
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).toContain("batch-a")
   })
 
   it("keeps real completion epochs when many loading dismissals exist", () => {

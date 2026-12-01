@@ -230,19 +230,20 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
   const sessionRaw = readRaw("session", key)
   const local = parseDismissed(localRaw)
   const session = parseDismissed(sessionRaw)
-  const entries =
-    local === null
-      ? session
-      : session === null
-        ? local
-        : storedAt(sessionRaw) > storedAt(localRaw)
-          ? session
-          : local
+  const useSession =
+    session !== null &&
+    (local === null || storedAt(sessionRaw) > storedAt(localRaw))
+  const entries = useSession ? session : local
   if (entries === null) return null
   // A tombstone from an explicit "Fortschritt anzeigen" wins over a stale
-  // entry another quota-frozen copy never removed.
+  // entry another quota-frozen copy never removed — unless this copy was
+  // written *after* the removal (a later explicit re-dismissal of the same
+  // batch). The tombstone-clear write can fail on the frozen copy.
   const removed = readRemoved(storageId)
-  return entries.filter((entry) => removed[entry.id] === undefined)
+  const savedAt = storedAt(useSession ? sessionRaw : localRaw)
+  return entries.filter(
+    (entry) => removed[entry.id] === undefined || savedAt >= removed[entry.id]
+  )
 }
 
 /**
@@ -252,10 +253,20 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
  */
 function readDismissedCopies(storageId: string): DismissedEntry[][] {
   const key = dismissedStorageKey(storageId)
-  return [
-    parseDismissed(readRaw("local", key)),
-    parseDismissed(readRaw("session", key)),
-  ].filter((entries): entries is DismissedEntry[] => entries !== null)
+  const removed = readRemoved(storageId)
+  const copies: DismissedEntry[][] = []
+  for (const raw of [readRaw("local", key), readRaw("session", key)]) {
+    const entries = parseDismissed(raw)
+    if (entries === null) continue
+    const savedAt = storedAt(raw)
+    copies.push(
+      entries.filter(
+        (entry) =>
+          removed[entry.id] === undefined || savedAt >= removed[entry.id]
+      )
+    )
+  }
+  return copies
 }
 
 /** Union by batch id, keeping the higher completion epoch. */
@@ -330,9 +341,7 @@ export function writeDismissed(
   // slot for an id that replaces/skips an existing entry would evict an
   // unrelated dismissal for nothing.
   const removed = readRemoved(storageId)
-  const existing = mergeDismissedCopies(readDismissedCopies(storageId)).filter(
-    (entry) => removed[entry.id] === undefined
-  )
+  const existing = mergeDismissedCopies(readDismissedCopies(storageId))
   const existingIds = new Set(existing.map((entry) => entry.id))
   const merged = new Map<string, DismissedEntry>()
   for (const entry of existing) merged.set(entry.id, entry)
@@ -379,6 +388,12 @@ export function writeDismissed(
 export function removeDismissed(storageId: string, id: string) {
   const copies = readDismissedCopies(storageId)
   if (copies.length === 0) return
+  // Nothing to clear: do not create a tombstone for an id that was never
+  // persisted (showBatch calls this unconditionally). A needless tombstone
+  // would then need a successful clear in every copy.
+  if (!copies.some((entries) => entries.some((entry) => entry.id === id))) {
+    return
+  }
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
     entries: trimDismissedEntries(

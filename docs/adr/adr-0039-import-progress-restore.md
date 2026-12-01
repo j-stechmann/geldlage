@@ -40,8 +40,11 @@ problem is discovery, not progress transport.
      `{version: 1, savedAt, batches: {batchId: "status:updatedAt"}}`. One marker per
      batch (not a single slot) so acknowledging an older outcome cannot replay
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
-     to `labeling`) gets a newer marker and announces its next completion
-     again as a re-categorization without the original import counts. Writes are read-merge-write, keeping the newer marker when two
+     to `labeling`) gets a newer marker and, when the browser still has the
+     prior completion marker, announces its next completion as a
+     re-categorization without the original import counts. A fresh browser has
+     no prior marker and cannot distinguish the two; it gets the normal import
+     copy. Writes are read-merge-write, keeping the newer marker when two
      tabs advanced the same batch; reads treat a marker at the same or a newer
      timestamp as already acknowledging an older snapshot. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to

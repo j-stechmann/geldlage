@@ -492,8 +492,11 @@ export function ActiveImportProvider({
     manualBatchId !== null &&
     !shownBatchIds.has(manualBatchId) &&
     (dismissedBatchIds.has(manualBatchId) ||
-      (manualBatch !== null &&
-        isDismissedByEntry(persistedDismissals, manualBatch)))
+      (manualBatch !== null
+        ? isDismissedByEntry(persistedDismissals, manualBatch)
+        : // While the row is still loading, a persisted entry for this id
+          // (typically a cross-tab dismissal) must hide it too.
+          persistedDismissals.some((entry) => entry.id === manualBatchId)))
 
   const liveDiscovered =
     discoveredActiveId === null
