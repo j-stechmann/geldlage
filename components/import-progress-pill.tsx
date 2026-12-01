@@ -49,7 +49,11 @@ export function ImportProgressPill() {
   const lastBatchIdRef = useRef<string | null>(null)
   const currentBatchId = batch?.id ?? activeBatchId
   useEffect(() => {
-    if (currentBatchId !== null) lastBatchIdRef.current = currentBatchId
+    if (currentBatchId === null) return
+    lastBatchIdRef.current = currentBatchId
+    // A dismissed batch may hand the same pill node to another batch; that
+    // batch's unmount still needs focus recovery.
+    dismissingRef.current = false
   }, [currentBatchId])
   const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
     hadPillFocusRef.current = true

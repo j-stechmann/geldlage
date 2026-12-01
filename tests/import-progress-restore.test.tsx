@@ -646,6 +646,83 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
   })
 
+  it("resets a prior dismiss when the same pill node shows another batch", async () => {
+    const discovered = batch({
+      id: "discovered",
+      fileName: "discovered.csv",
+      status: "labeling",
+    })
+    const local = batch({
+      id: "local",
+      fileName: "local.csv",
+      status: "labeling",
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: discovered }) },
+      { url: "/api/imports/discovered", json: discovered },
+      { url: "/api/imports/local", json: local },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        "div",
+        null,
+        createElement("button", { id: "page-control" }, "page"),
+        createElement(
+          ActiveImportProvider,
+          null,
+          createElement(Starter),
+          createElement(ImportProgressPill)
+        )
+      )
+    )
+    const page = screen.getByText("page")
+
+    fireEvent.click(screen.getByText("start"))
+    expect(await screen.findByText("local.csv")).toBeInTheDocument()
+    const localDismiss = screen.getByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    fireEvent.focusIn(localDismiss, { relatedTarget: page })
+    fireEvent.click(localDismiss)
+    expect(await screen.findByText("discovered.csv")).toBeInTheDocument()
+
+    const discoveredDismiss = screen.getByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    fireEvent.focusIn(discoveredDismiss, { relatedTarget: page })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now() + 1,
+        entries: [{ id: discovered.id, completedAt: null }],
+      })
+    )
+    act(() => {
+      queryClient.setQueryData(["import", discovered.id], {
+        ...discovered,
+        labelsDone: discovered.labelsDone + 1,
+      })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Kategorien werden ermittelt…")
+      ).not.toBeInTheDocument()
+    )
+    await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
+  })
+
   it("does not steal focus back after a deliberate blur to the page", async () => {
     const active = batch({ status: "importing" })
     stubFetch([
