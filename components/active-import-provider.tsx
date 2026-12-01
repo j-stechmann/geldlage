@@ -49,7 +49,7 @@ interface ActiveImportContextValue {
    * screen-reader user in a second tab does not miss a state change that a
    * sighted user sees.
    */
-  terminalAnnouncement: { batchId: string; marker: string } | null
+  terminalAnnouncements: ReadonlySet<string>
   /** Provider-level dedupe so a pill remount does not repeat an announcement. */
   hasAnnouncedTerminal: (batchId: string, marker: string) => boolean
   markAnnouncedTerminal: (batchId: string, marker: string) => void
@@ -91,7 +91,7 @@ const ActiveImportContext = React.createContext<ActiveImportContextValue>({
   activeBatchId: null,
   batch: null,
   batchRecompleted: false,
-  terminalAnnouncement: null,
+  terminalAnnouncements: new Set<string>(),
   hasAnnouncedTerminal: () => false,
   markAnnouncedTerminal: () => {},
   startPolling: () => {},
@@ -358,19 +358,24 @@ export function ActiveImportProvider({
   const [recompletedBatchIds, setRecompletedBatchIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
-  const [terminalAnnouncement, setTerminalAnnouncement] = React.useState<{
-    batchId: string
-    marker: string
-  } | null>(null)
+  const [terminalAnnouncements, setTerminalAnnouncements] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set())
   /** Terminal transitions this tab toasted; the live region must not repeat them. */
   const selfAnnouncedRef = React.useRef<Set<string>>(new Set())
   /** Terminal announcements already written to the pill (survives a remount). */
   const terminalAnnouncedRef = React.useRef<Set<string>>(new Set())
   const noteAcknowledgedTerminal = React.useCallback(
     (terminal: ImportBatchRow) => {
-      setTerminalAnnouncement({
-        batchId: terminal.id,
-        marker: `${terminal.status}:${terminal.updatedAt}`,
+      const key = `${terminal.id}:${terminal.status}:${terminal.updatedAt}`
+      setTerminalAnnouncements((prev) => {
+        if (prev.has(key)) return prev
+        // Multiple batches can finish cross-tab while none is the visible
+        // pill; keep each pending key instead of only the latest, bounded like
+        // the other session-only sets.
+        const next = new Set(prev)
+        rememberSessionAction(next, key)
+        return next
       })
     },
     []
@@ -959,7 +964,7 @@ export function ActiveImportProvider({
       activeBatchId,
       batch: batch ?? null,
       batchRecompleted,
-      terminalAnnouncement,
+      terminalAnnouncements,
       hasAnnouncedTerminal,
       markAnnouncedTerminal,
       startPolling,
@@ -970,7 +975,7 @@ export function ActiveImportProvider({
       activeBatchId,
       batch,
       batchRecompleted,
-      terminalAnnouncement,
+      terminalAnnouncements,
       hasAnnouncedTerminal,
       markAnnouncedTerminal,
       startPolling,

@@ -253,6 +253,46 @@ describe("import progress discovery", () => {
     ).toBe("")
   })
 
+  it("does not rewrite the live status on counter-only polls", async () => {
+    const active = batch({ id: "batch-1", status: "labeling", labelsDone: 2 })
+    const advanced = batch({
+      id: "batch-1",
+      status: "labeling",
+      labelsDone: 3,
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active, once: true },
+      { url: "/api/imports/batch-1", json: advanced },
+    ])
+
+    renderProvider()
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Import umsatz.csv: Kategorien werden ermittelt…"
+      )
+    )
+
+    const status = screen.getByRole("status")
+    let mutations = 0
+    const observer = new MutationObserver(() => {
+      mutations++
+    })
+    observer.observe(status, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    })
+    // The next 1 Hz poll only advances labelsDone; the stage text is unchanged
+    // and must not be rewritten (which would re-announce it).
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    observer.disconnect()
+    expect(status.textContent).toBe(
+      "Import umsatz.csv: Kategorien werden ermittelt…"
+    )
+    expect(mutations).toBe(0)
+  })
+
   it("does not announce a terminal outcome through the live region", async () => {
     const success = vi.spyOn(toast, "success")
     const active = batch({ id: "discovered", status: "labeling" })

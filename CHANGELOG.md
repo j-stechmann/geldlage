@@ -16,9 +16,10 @@
   missing a category). The history row can re-open the pill ("Fortschritt
   anzeigen"), the active minimize control states that the import keeps
   running, stale replayed toasts carry their relative age, a failing status
-  poll backs off instead of retrying at 1 Hz, the visible pill/card share one
-  stage vocabulary, and the missing-category count singularizes as "1 Zeile
-  ohne Kategorie". The pill
+  poll backs off instead of retrying at 1 Hz, the card badge stays compact so
+  the filename keeps its width (the long stage/re-run copy lives in the card
+  description and the pill), and the missing-category count singularizes as
+  "1 Zeile ohne Kategorie". The pill
   centers clear of the desktop agent dock, reserves its measured height in the
   page, lifts and shifts the toast stack clear of the dock (top-center while
   the full-screen mobile dock is open), shows a dismissible loading state, and

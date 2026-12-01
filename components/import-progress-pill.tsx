@@ -37,7 +37,7 @@ export function ImportProgressPill() {
     batch,
     batchRecompleted,
     activeBatchId,
-    terminalAnnouncement,
+    terminalAnnouncements,
     hasAnnouncedTerminal,
     markAnnouncedTerminal,
     clearActive,
@@ -222,8 +222,10 @@ export function ImportProgressPill() {
   // mount guarantees a content change for screen readers (and avoids
   // setState-in-effect).
   const batchUpdatedAt = batch?.updatedAt
+  // Only terminal cards carry this detail; keeping it empty while active means
+  // the live-region effect does not re-run on 1 Hz counter updates.
   const terminalSummary =
-    batch === null
+    batch === null || !isTerminalImportStatus(batchStatus ?? "")
       ? ""
       : [
           batchStatus === "failed" ? importErrorText(batch.error) : "",
@@ -238,11 +240,13 @@ export function ImportProgressPill() {
       batchId && batchStatus && batchUpdatedAt
         ? `${batchStatus}:${batchUpdatedAt}`
         : null
+    const terminalKey =
+      batchId !== undefined && terminalMarker !== null
+        ? `${batchId}:${terminalMarker}`
+        : null
     const acknowledgedTerminal =
-      batchId !== undefined &&
-      terminalMarker !== null &&
-      terminalAnnouncement?.batchId === batchId &&
-      terminalAnnouncement.marker === terminalMarker
+      terminalKey !== null && terminalAnnouncements.has(terminalKey)
+    let nextText: string
     if (
       acknowledgedTerminal &&
       batchId !== undefined &&
@@ -250,23 +254,30 @@ export function ImportProgressPill() {
       !hasAnnouncedTerminal(batchId, terminalMarker)
     ) {
       markAnnouncedTerminal(batchId, terminalMarker)
-      node.textContent = `Import ${fileName}: ${
+      nextText = `Import ${fileName}: ${
         batchRecompleted && batchStatus === "completed"
           ? "Kategorisierung abgeschlossen"
           : importStageLabel(batchStatus ?? "")
       }${terminalSummary ? ` · ${terminalSummary}` : ""}`
-      return
+    } else {
+      nextText =
+        batchId &&
+        batchStatus &&
+        fileName &&
+        !isTerminalImportStatus(batchStatus)
+          ? isPollableImportStatus(batchStatus)
+            ? `Import ${fileName}: ${
+                rerunLabeling
+                  ? "Kategorien werden erneut ermittelt…"
+                  : importStageLabel(batchStatus)
+              }`
+            : `Import ${fileName}: Unbekannter Status (${batchStatus})`
+          : ""
     }
-    node.textContent =
-      batchId && batchStatus && fileName && !isTerminalImportStatus(batchStatus)
-        ? isPollableImportStatus(batchStatus)
-          ? `Import ${fileName}: ${
-              rerunLabeling
-                ? "Kategorien werden erneut ermittelt…"
-                : importStageLabel(batchStatus)
-            }`
-          : `Import ${fileName}: Unbekannter Status (${batchStatus})`
-        : ""
+    // Counter polls can re-run this effect with the same stage text; only a
+    // real text change may reach the live region (the docs promise no 1 Hz
+    // re-announcement).
+    if (node.textContent !== nextText) node.textContent = nextText
   }, [
     batchId,
     batchStatus,
@@ -276,7 +287,7 @@ export function ImportProgressPill() {
     hasAnnouncedTerminal,
     markAnnouncedTerminal,
     rerunLabeling,
-    terminalAnnouncement,
+    terminalAnnouncements,
     terminalSummary,
   ])
 

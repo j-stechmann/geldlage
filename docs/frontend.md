@@ -544,9 +544,11 @@ user dismisses it.
 **Accessibility/layering**: the pill is a labeled, focusable
 (`tabIndex={-1}`) `region` with a visually hidden polite status that announces
 the filename + stage on discovery and on active-stage changes (never on the
-1 Hz counters; terminal outcomes are toast-only so they are not announced
-twice — unless another tab already acknowledged the toast, in which case the
-visible terminal card is announced once here). Both progress bars have
+1 Hz counters; the effect only writes when the text actually changes.
+Terminal outcomes are toast-only so they are not announced twice — unless
+another tab already acknowledged the toast, in which case the visible terminal
+card is announced once here, including its missing-category/error detail).
+Both progress bars have
 accessible names, the dismiss control is
 labeled (an active batch's label includes "Import läuft weiter") and is 32px
 instead of the old 24px target. Each history-row restore button names the

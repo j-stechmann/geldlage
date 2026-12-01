@@ -133,8 +133,10 @@ problem is discovery, not progress transport.
    Terminal cards are otherwise toast-only so a transition is not announced
    twice; when the shared acknowledgment suppresses the toast because another
    tab already announced it, a tab that displays the finished card announces
-   its filename + terminal stage once through the pill's live region instead
-   of leaving a screen-reader user with a silent visual change. A freshly
+   its filename + terminal stage and missing-category/error detail once
+   through the pill's live region instead of leaving a screen-reader user with
+   a silent visual change. Only a real text change reaches the live region, so
+   the 1 Hz counter polls stay silent. A freshly
    loaded page writes an empty store so the next completion is not mistaken
    for a first visit.
 
@@ -156,10 +158,12 @@ problem is discovery, not progress transport.
    revived exhausted rows can re-point a completed (or retried failed) batch;
    the query then sees `labeling` again and resumes its 1 Hz poll in the
    current tab (backing off to 30 s while that request keeps failing).
-   Provider-side bookkeeping stays bounded too: placeholders and re-run flags
-   follow the 25-observed-batch cap, and the explicit in-memory dismiss/show
-   overrides are FIFO-capped at 500 actions per tab. These sets only ever hold
-   batches the user actually interacted with, never server rows.
+   Provider-side bookkeeping stays bounded too: history placeholders follow
+   the 25 locally started batches, re-run flags cover those 25 plus the
+   independently observed discovered batch, and the explicit in-memory
+   dismiss/show overrides, self-toasted markers and announced-terminal keys
+   are FIFO-capped at 500 actions per tab. These sets only ever hold batches
+   the user actually interacted with, never server rows.
 
 ## Alternatives considered
 
