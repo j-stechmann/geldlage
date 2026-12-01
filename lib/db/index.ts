@@ -160,6 +160,12 @@ export function createSchemaSqlite(db: Db) {
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
   )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_status_created_idx ON import_batches (user_id, status, created_at)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_status_updated_idx ON import_batches (user_id, status, updated_at)`
+  )
   db.run(`
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -732,6 +738,12 @@ export function migrateSchema(db: Db) {
   `)
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_status_created_idx ON import_batches (user_id, status, created_at)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_status_updated_idx ON import_batches (user_id, status, updated_at)`
   )
   db.run(`
     CREATE TABLE IF NOT EXISTS transactions (

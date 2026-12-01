@@ -77,7 +77,19 @@ export const importBatches = sqliteTable(
       .$defaultFn(() => new Date().toISOString()),
     completedAt: text("completed_at"),
   },
-  (t) => [index("import_batches_status_idx").on(t.status)]
+  (t) => [
+    index("import_batches_status_idx").on(t.status),
+    index("import_batches_user_status_created_idx").on(
+      t.userId,
+      t.status,
+      t.createdAt
+    ),
+    index("import_batches_user_status_updated_idx").on(
+      t.userId,
+      t.status,
+      t.updatedAt
+    ),
+  ]
 )
 
 export const categories = sqliteTable(

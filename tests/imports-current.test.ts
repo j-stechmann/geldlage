@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 import type { Db } from "@/lib/db"
-import { importBatches } from "@/lib/db/schema"
+import { accounts, importBatches, transactions } from "@/lib/db/schema"
 import { GET as getCurrentImport } from "@/app/api/imports/current/route"
 import { authedRequest, seedUser, setupTestDb } from "./helpers"
 
@@ -18,7 +18,8 @@ function seedBatch(
   userId: number,
   id: string,
   status: string,
-  createdAt: string
+  createdAt: string,
+  updatedAt: string = createdAt
 ) {
   db.insert(importBatches)
     .values({
@@ -27,10 +28,38 @@ function seedBatch(
       fileName: `${id}.csv`,
       status,
       createdAt,
-      updatedAt: createdAt,
+      updatedAt,
     })
     .run()
   return id
+}
+
+function seedBatchTransactions(
+  userId: number,
+  batchId: string,
+  statuses: Array<"labeled" | "failed" | "pending">
+) {
+  const accountId = db
+    .insert(accounts)
+    .values({ userId, iban: `DE-${batchId}`, name: "Girokonto" })
+    .returning()
+    .get().id
+  statuses.forEach((labelStatus, index) => {
+    db.insert(transactions)
+      .values({
+        id: `${batchId}-tx-${index}`,
+        userId,
+        accountId,
+        batchId,
+        bookingDate: "2026-02-01",
+        status: "Gebucht",
+        type: "Eingang",
+        amountCents: 100,
+        labelStatus,
+        sourceHash: `h-${batchId}-${index}`,
+      })
+      .run()
+  })
 }
 
 describe("GET /api/imports/current", () => {
@@ -53,9 +82,15 @@ describe("GET /api/imports/current", () => {
     })
   })
 
-  it("returns the newest active batch and the recent terminal outcomes", async () => {
+  it("returns the newest active batch with live counters and the recent terminal outcomes", async () => {
     seedBatch(userA, "old-labeling", "labeling", "2026-02-01T10:00:00.000Z")
+    seedBatchTransactions(userA, "old-labeling", [
+      "labeled",
+      "failed",
+      "pending",
+    ])
     seedBatch(userA, "new-failed", "failed", "2026-02-01T11:00:00.000Z")
+    seedBatchTransactions(userA, "new-failed", ["labeled", "failed"])
 
     const res = await getCurrentImport(
       await authedRequest("http://test/api/imports/current", userA)
@@ -64,8 +99,13 @@ describe("GET /api/imports/current", () => {
 
     expect(body.userId).toBe(userA)
     expect(body.active.id).toBe("old-labeling")
-    expect(body.active.labelsTotal).toBe(0)
+    expect(body.active.labelsTotal).toBe(3)
+    expect(body.active.labelsDone).toBe(1)
+    expect(body.active.labelsFailed).toBe(1)
     expect(body.terminals[0].id).toBe("new-failed")
+    expect(body.terminals[0].labelsTotal).toBe(2)
+    expect(body.terminals[0].labelsDone).toBe(1)
+    expect(body.terminals[0].labelsFailed).toBe(1)
   })
 
   it("still reports older terminal outcomes when the newest batch is active", async () => {
@@ -81,6 +121,18 @@ describe("GET /api/imports/current", () => {
     expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
       "old-failed",
     ])
+  })
+
+  it("picks the newest active batch by creation time", async () => {
+    seedBatch(userA, "older-labeling", "labeling", "2026-02-01T10:00:00.000Z")
+    seedBatch(userA, "newer-parsing", "parsing", "2026-02-01T11:00:00.000Z")
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.active.id).toBe("newer-parsing")
   })
 
   it("excludes active statuses from the terminal window", async () => {
@@ -110,6 +162,34 @@ describe("GET /api/imports/current", () => {
       "newest",
       "middle",
       "oldest",
+    ])
+  })
+
+  it("orders terminal outcomes by when they became final, not by creation", async () => {
+    // Created later but finished earlier: the completed row must come second.
+    seedBatch(
+      userA,
+      "created-later-finished-earlier",
+      "completed",
+      "2026-02-01T12:00:00.000Z",
+      "2026-02-01T09:00:00.000Z"
+    )
+    seedBatch(
+      userA,
+      "created-earlier-finished-later",
+      "failed",
+      "2026-02-01T10:00:00.000Z",
+      "2026-02-01T11:00:00.000Z"
+    )
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
+      "created-earlier-finished-later",
+      "created-later-finished-earlier",
     ])
   })
 

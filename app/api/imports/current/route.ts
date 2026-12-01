@@ -18,19 +18,18 @@ const RECENT_TERMINAL_LIMIT = 10
  * batch (so a reload / freshly opened tab can resume the 1 Hz poll) and the
  * newest terminal outcomes (so failures and completions that landed while
  * the page was away are not silent). The client filters out the outcomes it
- * has already acknowledged. Both reads are scoped to the session user.
- *
- * Only `active` is live-counter decorated: the pill needs the current label
- * progress, while the terminal toasts read the stored row counts. Decorating
- * the whole terminal window would add one counter query per row.
+ * has already acknowledged. Both reads are scoped to the session user and
+ * live-counter decorated, so every returned batch obeys the same
+ * done + failed + pending = total invariant.
  */
 export async function GET(request: NextRequest) {
   const session = await requireSession(request)
   if (!session) return unauthorized()
   const db = getDb()
 
-  // The newest active batch is also the newest batch overall whenever that
-  // one is active, so a separate "latest overall" read would be redundant.
+  // Old and new active batches can coexist (a newer import finishes while an
+  // older labeling run continues), so select the newest active independently
+  // of the terminal window below.
   const active =
     db
       .select()
@@ -63,6 +62,6 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     userId: session.uid,
     active: active ? withLabelCounters(active) : null,
-    terminals,
+    terminals: terminals.map(withLabelCounters),
   })
 }

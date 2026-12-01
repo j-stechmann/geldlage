@@ -132,7 +132,7 @@ deliberately conservative; only a few things poll:
 | `["label-rules", labelId]`           | rules per label             | —                                                                                                    |
 | `["label-rules", ruleId, "matches"]` | rule match preview          | live: refetched by invalidation while the dialog is open                                             |
 | `["imports"]`                        | import history              | 5 s                                                                                                  |
-| `["import-current"]`                 | active + latest terminal    | once on full page load                                                                               |
+| `["import-current"]`                 | active + recent terminals   | once on full page load                                                                               |
 | `["import", batchId]`                | active batch status         | **1 s, only while non-terminal**                                                                     |
 | `["llm-health"]`                     | LLM reachability            | 30 s                                                                                                 |
 | `["plans"]` / `["plans", params]`    | full list / paged plan list | —                                                                                                    |
@@ -372,7 +372,7 @@ account filter blanks the overlay until the differently scoped read lands.
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `components/drag-drop-provider.tsx`     | window-level drop overlay + upload                                                                                        |
 | `components/active-import-provider.tsx` | discovers the newest active batch on load, 1 s polling while non-terminal, one-time terminal feedback, completion fan-out |
-| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible when terminal                                        |
+| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible                                                      |
 | `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                                                         |
 
 **Restoring after a reload**: on every full page load the provider asks
@@ -380,16 +380,29 @@ account filter blanks the overlay until the differently scoped read lands.
 most recent terminal batches. An active batch is shown immediately through the
 `["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
 freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
-until the worker drains it). Every terminal outcome the browser has not
+until the worker drains it or the user dismisses it). On a browser that
+already has an acknowledgment store, every terminal outcome it has not
 acknowledged is announced once, oldest first, with the normal completion/
 failure toast — including an older failure that predates a newer running
-import. Outcomes are recorded in `localStorage` under a per-user key
+import. A first visit in a fresh browser instead silently acknowledges the
+history and only surfaces the newest outcome when it is a failure, so opening
+the app on a new device does not replay a stack of stale "Import
+abgeschlossen" toasts or an old failure that a later success superseded.
+Outcomes are recorded in `localStorage` under a per-user key
 (`geldlage.import.acknowledged.<userId>`) as `{batches}`, where `batches` maps
-each batch id to its status + `updatedAt`; writes are read-merge-write so
-another tab's acknowledgments are not overwritten. Keeping one marker per
-batch (rather than a single slot) means acknowledging an older batch later
-cannot clobber a newer batch's marker and replay its toast. Dismissing the pill
-hides only that batch, not a different discovered import that is still running.
+each batch id to its status + `updatedAt`; writes are best-effort
+read-merge-write and keep the newer marker when two tabs advanced the same
+batch, so another tab's acknowledgments are not overwritten. If
+`localStorage` is unavailable, the same data falls back to `sessionStorage`,
+which at least survives reloads in that tab. Keeping one marker per batch
+(rather than a single slot) means acknowledging an older batch later cannot
+clobber a newer batch's marker and replay its toast. Dismissing the pill hides
+only that batch, not a different discovered import that is still running, and
+the dismissal is persisted per user (`geldlage.import.dismissed.<userId>`) as
+batch id + dismissal time, so a stuck restored batch can be hidden across
+reloads but a later run with a newer `updatedAt` shows again; its discovered
+poll continues underneath, so its eventual completion/failure toast still
+fires.
 
 ## Header nav & session chip
 

@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
+import { duplicateLabel } from "@/lib/import/format"
 
 interface BatchRow {
   id: string
@@ -218,7 +219,8 @@ function ActiveImportCard() {
         </div>
         <CardDescription>
           {batch.rowsTotal} Zeilen · {batch.rowsImported} neu ·{" "}
-          {batch.rowsDuplicate} Duplikate · {batch.rowsUpdated} aktualisiert
+          {duplicateLabel(batch.rowsDuplicate)} · {batch.rowsUpdated}{" "}
+          aktualisiert
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -287,7 +289,7 @@ function HistoryTable() {
                   <p className="truncate text-sm font-medium">{b.fileName}</p>
                   <p className="text-xs text-muted-foreground">
                     {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
-                    {b.rowsImported} neu · {b.rowsDuplicate} Duplikate ·{" "}
+                    {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)} ·{" "}
                     {b.rowsUpdated} aktualisiert
                     {b.labelsFailed > 0
                       ? ` · ${b.labelsFailed} ohne Kategorie`

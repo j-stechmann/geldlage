@@ -5,6 +5,7 @@ import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useActiveImport } from "@/components/active-import-provider"
+import { duplicateLabel } from "@/lib/import/format"
 
 const STAGE_LABELS: Record<string, string> = {
   parsing: "CSV wird gelesen…",
@@ -54,16 +55,15 @@ export function ImportProgressPill() {
           >
             {STAGE_LABELS[batch.status] ?? batch.status}
           </Badge>
-          {terminal && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6"
-              onClick={clearActive}
-            >
-              <X className="size-4" />
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6"
+            aria-label="Import-Fortschritt ausblenden"
+            onClick={clearActive}
+          >
+            <X className="size-4" />
+          </Button>
         </div>
       </div>
       {!terminal ? (
@@ -97,7 +97,8 @@ export function ImportProgressPill() {
         </div>
       ) : batch.status === "completed" ? (
         <p className="text-xs text-muted-foreground">
-          {batch.rowsImported} neu importiert · {batch.rowsDuplicate} Duplikate
+          {batch.rowsImported} neu importiert ·{" "}
+          {duplicateLabel(batch.rowsDuplicate)}
           {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
           {batch.labelsTotal - batch.labelsDone - batch.labelsFailed > 0
             ? ` · ${
