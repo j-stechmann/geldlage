@@ -153,10 +153,11 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
         <div
           className="fixed z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
           style={{
-            // Lift above the import pill's measured height: both sit at the
-            // bottom edge, and this badge must never cover the pill's only
-            // dismiss control (especially on a narrow viewport).
-            bottom: "calc(1.5rem + var(--import-pill-height, 0px))",
+            // Top-right, below the sticky header: the bottom edge belongs to
+            // the import pill and the toast stack, and this badge must cover
+            // neither (a growing toast stack cannot be tracked by a fixed
+            // bottom offset). The dock width keeps it over the page column.
+            top: "4.5rem",
             right: "calc(1rem + var(--agent-dock-width, 0px))",
           }}
         >

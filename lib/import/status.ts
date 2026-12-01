@@ -77,7 +77,7 @@ export function importPollInterval(
   return Math.min(IMPORT_POLL_MAX_INTERVAL_MS, base * 2 ** exponent)
 }
 
-/** Long-form stage labels for the floating progress pill / active card. */
+/** Long-form stage sentences for the floating pill and the live status. */
 export const IMPORT_STAGE_LABELS: Record<ImportStatus, string> = {
   parsing: "CSV wird gelesen…",
   importing: "Transaktionen werden gespeichert…",

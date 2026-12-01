@@ -50,6 +50,9 @@ interface ActiveImportContextValue {
    * sighted user sees.
    */
   terminalAnnouncement: { batchId: string; marker: string } | null
+  /** Provider-level dedupe so a pill remount does not repeat an announcement. */
+  hasAnnouncedTerminal: (batchId: string, marker: string) => boolean
+  markAnnouncedTerminal: (batchId: string, marker: string) => void
   startPolling: (batchId: string) => void
   /**
    * Show a known active row. Pass the row when it is already available (the
@@ -89,6 +92,8 @@ const ActiveImportContext = React.createContext<ActiveImportContextValue>({
   batch: null,
   batchRecompleted: false,
   terminalAnnouncement: null,
+  hasAnnouncedTerminal: () => false,
+  markAnnouncedTerminal: () => {},
   startPolling: () => {},
   showBatch: () => {},
   clearActive: () => {},
@@ -146,7 +151,8 @@ function announceTerminalBatch(
   storageId: string | null,
   recompleted = false,
   locallyUnacknowledged?: Map<string, string>,
-  onAlreadyAcknowledged?: (batch: ImportBatchRow) => void
+  onAlreadyAcknowledged?: (batch: ImportBatchRow) => void,
+  selfAnnounced?: Set<string>
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
@@ -201,10 +207,13 @@ function announceTerminalBatch(
       (previousMarker !== undefined &&
         previousMarker.startsWith("completed:") &&
         previousMarker !== `${batch.status}:${batch.updatedAt}`))
+  const markerKey = `${batch.id}:${batch.status}:${batch.updatedAt}`
   if (isAcknowledged(ackStoreRef.current, batch)) {
-    // The toast is intentionally deduped across tabs, but a tab that displays
-    // the finished card still needs an accessible announcement.
-    onAlreadyAcknowledged?.(batch)
+    // A toast this tab already showed is not a cross-tab duplicate: the live
+    // region must stay silent. Only an ack we never announced here gets the
+    // accessible terminal fallback (the visible card otherwise changes
+    // silently for a screen-reader user).
+    if (!selfAnnounced?.has(markerKey)) onAlreadyAcknowledged?.(batch)
     return
   }
   // An outcome older than a minute carries its age whether it came from the
@@ -243,6 +252,7 @@ function announceTerminalBatch(
   ackStoreRef.current = next
   if (storageId !== null) writeAckStore(storageId, next)
   locallyUnacknowledged?.delete(batch.id)
+  if (selfAnnounced) rememberSessionAction(selfAnnounced, markerKey)
 }
 
 function importBatchQuery(
@@ -352,12 +362,30 @@ export function ActiveImportProvider({
     batchId: string
     marker: string
   } | null>(null)
+  /** Terminal transitions this tab toasted; the live region must not repeat them. */
+  const selfAnnouncedRef = React.useRef<Set<string>>(new Set())
+  /** Terminal announcements already written to the pill (survives a remount). */
+  const terminalAnnouncedRef = React.useRef<Set<string>>(new Set())
   const noteAcknowledgedTerminal = React.useCallback(
     (terminal: ImportBatchRow) => {
       setTerminalAnnouncement({
         batchId: terminal.id,
         marker: `${terminal.status}:${terminal.updatedAt}`,
       })
+    },
+    []
+  )
+  const hasAnnouncedTerminal = React.useCallback(
+    (batchId: string, marker: string) =>
+      terminalAnnouncedRef.current.has(`${batchId}:${marker}`),
+    []
+  )
+  const markAnnouncedTerminal = React.useCallback(
+    (batchId: string, marker: string) => {
+      rememberSessionAction(
+        terminalAnnouncedRef.current,
+        `${batchId}:${marker}`
+      )
     },
     []
   )
@@ -567,7 +595,8 @@ export function ActiveImportProvider({
             storageId,
             false,
             locallyUnacknowledgedRef.current,
-            noteAcknowledgedTerminal
+            noteAcknowledgedTerminal,
+            selfAnnouncedRef.current
           )
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
@@ -591,7 +620,8 @@ export function ActiveImportProvider({
         storageId,
         false,
         locallyUnacknowledgedRef.current,
-        noteAcknowledgedTerminal
+        noteAcknowledgedTerminal,
+        selfAnnouncedRef.current
       )
     }
   }, [
@@ -717,11 +747,16 @@ export function ActiveImportProvider({
       if (previous !== marker && isTerminalImportStatus(observed.status)) {
         if (recompleted) {
           setRecompletedBatchIds((prev) => {
-            if (prev.has(observed.id) && prev.size <= MAX_OBSERVED_BATCHES) {
+            // observedIds can hold the 25 manual batches plus the discovered
+            // one, so the re-run flags must be able to cover that same set.
+            if (
+              prev.has(observed.id) &&
+              prev.size <= MAX_OBSERVED_BATCHES + 1
+            ) {
               return prev
             }
             const next = new Set(prev)
-            rememberSessionAction(next, observed.id, MAX_OBSERVED_BATCHES)
+            rememberSessionAction(next, observed.id, MAX_OBSERVED_BATCHES + 1)
             return next
           })
         }
@@ -733,7 +768,8 @@ export function ActiveImportProvider({
           storageIdRef.current,
           recompleted,
           locallyUnacknowledgedRef.current,
-          noteAcknowledgedTerminal
+          noteAcknowledgedTerminal,
+          selfAnnouncedRef.current
         )
         // A local batch currently owns the pill, so the discovered batch's
         // terminal card must not pop back after the local pill is dismissed.
@@ -924,6 +960,8 @@ export function ActiveImportProvider({
       batch: batch ?? null,
       batchRecompleted,
       terminalAnnouncement,
+      hasAnnouncedTerminal,
+      markAnnouncedTerminal,
       startPolling,
       showBatch,
       clearActive,
@@ -933,6 +971,8 @@ export function ActiveImportProvider({
       batch,
       batchRecompleted,
       terminalAnnouncement,
+      hasAnnouncedTerminal,
+      markAnnouncedTerminal,
       startPolling,
       showBatch,
       clearActive,

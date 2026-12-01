@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { createElement } from "react"
+import { createElement, useState } from "react"
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { toast } from "sonner"
 import {
@@ -303,6 +303,55 @@ describe("import progress discovery", () => {
       )
     )
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it("does not repeat a cross-tab terminal announcement when the pill remounts", async () => {
+    const active = batch({ id: "discovered", status: "labeling" })
+    const finished = batch({
+      id: "discovered",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    seedAcks(ACK_KEY_1, {
+      batches: { discovered: `completed:${finished.updatedAt}` },
+    })
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/discovered", json: finished },
+    ])
+
+    function TogglePill() {
+      const [show, setShow] = useState(true)
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => setShow((value) => !value) },
+          "toggle"
+        ),
+        show ? createElement(ImportProgressPill) : null
+      )
+    }
+
+    renderWithQuery(
+      createElement(ActiveImportProvider, null, createElement(TogglePill))
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Import umsatz.csv: Import abgeschlossen"
+      )
+    )
+    fireEvent.click(screen.getByText("toggle"))
+    expect(
+      screen.queryByRole("region", { name: "Import-Fortschritt" })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText("toggle"))
+    // The provider remembers the announcement, so the remounted pill does not
+    // replay it (mobile dock open/close remounts exactly like this).
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""))
   })
 
   it("polls nothing for an unknown persisted status", async () => {
@@ -1142,11 +1191,11 @@ describe("import progress discovery", () => {
       )
     )
 
-    // Card badge + card description + pill badge all agree on the re-run copy
-    // (the history row keeps the short stage label).
+    // The card description and the floating pill badge carry the long re-run
+    // copy; the card/history badges stay short so the filename keeps its room.
     expect(
       await screen.findAllByText("Kategorien werden erneut ermittelt…")
-    ).toHaveLength(3)
+    ).toHaveLength(2)
     expect(screen.queryByText(/10 Zeilen/)).not.toBeInTheDocument()
     expect(
       screen.queryByRole("progressbar", {
@@ -1631,6 +1680,9 @@ describe("import progress discovery", () => {
       expect(storedAcks()?.batches[local.id]).toBe(marker(local))
     )
     expect(success).toHaveBeenCalledTimes(1)
+    // The toast was shown in this tab, so the later discovery/terminal
+    // acknowledgment must not repeat it through the live region.
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""))
   })
 
   it("announces a local completion when the upload 202 arrives after the bootstrap", async () => {
@@ -4732,6 +4784,41 @@ describe("import browser store", () => {
     expect(store.batches["newer-0"]).toBeUndefined()
   })
 
+  it("ranks legacy markers below a fresh acknowledgment even if their times are ahead", () => {
+    // A legacy copy has no action time. Using its server marker time as action
+    // recency would let a server clock ahead of this client evict a fresh
+    // acknowledgment on every write/read.
+    const legacy: Record<string, string> = {}
+    const ahead = new Date(Date.now() + 5 * 60_000).toISOString()
+    for (let i = 0; i < 25; i++) {
+      legacy[`legacy-${i}`] = `completed:${ahead}`
+    }
+    localStorage.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 1, batches: legacy })
+    )
+    const fresh = batch({
+      id: "fresh",
+      status: "failed",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+
+    writeAckStore(
+      STORAGE_ID_1,
+      withAcknowledged(readAckStore(STORAGE_ID_1)!, fresh)
+    )
+
+    const stored = readAckStore(STORAGE_ID_1)
+    expect(stored?.batches[fresh.id]).toBe(marker(fresh))
+    expect(Object.keys(stored?.batches ?? {})).toHaveLength(25)
+    // The fresh acknowledgment displaces one legacy marker, not itself.
+    expect(
+      Object.keys(stored?.batches ?? {}).filter((id) =>
+        id.startsWith("legacy-")
+      )
+    ).toHaveLength(24)
+  })
+
   it("does not replay a just-acknowledged older outcome on the next load", async () => {
     const failure = vi.spyOn(toast, "error")
     const older = batch({
@@ -4787,6 +4874,63 @@ describe("import browser store", () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(failure).toHaveBeenCalledTimes(1)
+  })
+
+  it("re-touches a returned acknowledged outcome before a new acknowledgment trims the store", async () => {
+    const success = vi.spyOn(toast, "success")
+    const oldAcked = batch({
+      id: "old-acked",
+      status: "completed",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const fresh = batch({
+      id: "fresh",
+      status: "completed",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+    })
+    const batches: Record<string, string> = {
+      [oldAcked.id]: marker(oldAcked),
+    }
+    const ackedAt: Record<string, number> = { [oldAcked.id]: 1 }
+    for (let i = 0; i < 24; i++) {
+      const other = batch({
+        id: `other-${i}`,
+        status: "completed",
+        updatedAt: new Date(Date.UTC(2026, 0, 2, 0, i)).toISOString(),
+      })
+      batches[other.id] = marker(other)
+      ackedAt[other.id] = 2 + i
+    }
+    localStorage.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 1, batches, ackedAt })
+    )
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [fresh, oldAcked] }),
+      },
+    ])
+    const first = renderProvider()
+    // Only the genuinely new outcome is news; the old one was acknowledged.
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(storedAcks()?.batches[oldAcked.id]).toBe(marker(oldAcked))
+    )
+    first.unmount()
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [fresh, oldAcked] }),
+      },
+    ])
+    renderProvider()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // Without the touch, the fresh acknowledgment would evict the old marker
+    // and replay it here.
+    expect(success).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the newest markers when two full copies are unioned", () => {

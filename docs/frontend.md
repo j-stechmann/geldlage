@@ -456,9 +456,11 @@ timestamp (diagnostic only — reads union both copies).
 Acknowledgment reads merge both copies (newest marker and newest action time
 per batch, keeping the 25 most recently acknowledged), so a quota-blocked
 copy cannot hide a marker the other one has. Trimming by action time, plus
-touching every outcome the bootstrap still returns, prevents a marker-time
-trim from evicting a just-acknowledged older outcome and replaying it on
-every load. Dismissal reads union both valid copies by batch id (highest
+touching every already-acknowledged outcome the bootstrap still returns,
+prevents a marker-time trim from evicting a just-acknowledged older outcome
+and replaying it on every load. A legacy copy without `ackedAt` ranks below
+every real acknowledgment (relative legacy order still follows outcome time),
+so a server clock ahead of the client cannot evict a fresh acknowledgment. Dismissal reads union both valid copies by batch id (highest
 completion epoch) exactly like writes and explicit removals, so an entry that
 exists only in the quota-frozen copy is not dropped and a corrupt or
 unknown-version copy is ignored; the per-id tombstone/`entryAt` filter
@@ -543,7 +545,9 @@ user dismisses it.
 (`tabIndex={-1}`) `region` with a visually hidden polite status that announces
 the filename + stage on discovery and on active-stage changes (never on the
 1 Hz counters; terminal outcomes are toast-only so they are not announced
-twice). Both progress bars have accessible names, the dismiss control is
+twice — unless another tab already acknowledged the toast, in which case the
+visible terminal card is announced once here). Both progress bars have
+accessible names, the dismiss control is
 labeled (an active batch's label includes "Import läuft weiter") and is 32px
 instead of the old 24px target. Each history-row restore button names the
 batch file it re-opens, focuses the restored pill, and hiding the pill moves
@@ -555,9 +559,11 @@ from a control or page area the user deliberately moved to. The loading pill
 keeps focus on its replacement dismiss control when the row arrives only if
 the user had not deliberately blurred; a successful history retry focuses the
 stable "Import-Verlauf" heading only when the retry button still owned focus
-(or its unmount lost focus). The same handoff runs when a cross-tab dismissal
-or a vanished row unmounts the pill while it owns focus: the history restore
-control is preferred, then the pre-pill control, then `<main>`.
+(or its unmount lost focus). The same handoff runs when a cross-tab dismissal,
+a vanished row, or the full-screen mobile dock opening unmounts the pill while
+it owns focus: an open mobile dock's close control is preferred (so focus never
+lands behind the overlay), then the history restore control, then the
+pre-pill control, then `<main>`.
 The pill sits
 at `z-30` — below dialogs/sheets, above page content — and is not rendered at
 all while the full-screen mobile agent dock (`z-50`) is open, so its controls

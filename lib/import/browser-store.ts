@@ -578,19 +578,17 @@ export function isAcknowledged(
   return stored === current
 }
 
-/** Milliseconds of a marker's ISO timestamp, or 0 for a legacy/malformed one. */
-function markerTimestamp(marker: string): number {
-  const parsed = Date.parse(markerTime(marker))
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
 /**
  * Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES.
  * `ackedAt` is the action time, so a marker for an older outcome that the
  * user just acknowledged is not evicted by newer outcomes acknowledged
- * earlier (the defect a marker-time trim has). Missing timestamps fall back
- * to the marker's own ISO time, which preserves the old behavior for legacy
- * copies. Equal timestamps keep insertion order (Array#sort is stable).
+ * earlier (the defect a marker-time trim has).
+ *
+ * A legacy copy has no action time, so its markers carry none: they rank
+ * below every real acknowledgment (a client clock behind the server's marker
+ * time must not make a legacy marker look newer than a fresh acknowledgment).
+ * Among themselves they keep the old newest-outcome order. Equal timestamps
+ * keep insertion order (Array#sort is stable).
  */
 function trimBatches(
   batches: Record<string, string>,
@@ -609,9 +607,22 @@ function trimBatches(
       id,
       marker,
       index,
-      time: ackedAt[id] ?? markerTimestamp(marker),
+      acked: ackedAt[id],
+      outcome: markerTime(marker),
     }))
-    .sort((a, b) => (a.time === b.time ? a.index - b.index : a.time - b.time))
+    .sort((a, b) => {
+      if (a.acked !== undefined && b.acked !== undefined) {
+        return a.acked === b.acked ? a.index - b.index : a.acked - b.acked
+      }
+      // A real acknowledgment always outranks a legacy marker.
+      if (a.acked !== undefined) return 1
+      if (b.acked !== undefined) return -1
+      return a.outcome === b.outcome
+        ? a.index - b.index
+        : a.outcome < b.outcome
+          ? -1
+          : 1
+    })
     .slice(-MAX_TRACKED_BATCHES)
   const next: Record<string, string> = {}
   const nextAckedAt: Record<string, number> = {}
@@ -665,9 +676,12 @@ export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
     const existing = batches[id]
     // Acknowledgment time is a per-id max, independent of which marker wins:
     // a full older copy must not evict a marker this tab just acknowledged,
-    // while a newer cross-tab acknowledgment still refreshes the slot.
-    const overlayAck = overlay.ackedAt[id] ?? markerTimestamp(marker)
-    ackedAt[id] = Math.max(ackedAt[id] ?? 0, overlayAck)
+    // while a newer cross-tab acknowledgment still refreshes the slot. A
+    // legacy overlay has no action time and must not fabricate one.
+    const overlayAck = overlay.ackedAt[id]
+    if (overlayAck !== undefined) {
+      ackedAt[id] = Math.max(ackedAt[id] ?? 0, overlayAck)
+    }
     if (existing === undefined) {
       batches[id] = marker
     } else {
@@ -722,11 +736,11 @@ function parseAckStore(raw: string | null): AckStore | null {
     const ackedAt: Record<string, number> = {}
     for (const [id, marker] of Object.entries(value.batches)) {
       if (typeof marker === "string") {
+        // Legacy copies (and seeds from before ackedAt) have no action time.
+        // Leave it absent so trimBatches ranks them below every real
+        // acknowledgment instead of mixing a server timestamp with the
+        // client's action clock.
         batches[id] = marker
-        // Legacy copies (and seeds from before ackedAt) have no action time;
-        // fall back to the marker's ISO timestamp so the oldest outcomes are
-        // still evicted first.
-        ackedAt[id] = markerTimestamp(marker)
       }
     }
     if (

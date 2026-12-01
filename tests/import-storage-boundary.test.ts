@@ -32,9 +32,14 @@ function sourceFiles(dir: string): string[] {
 }
 
 function importSpecifiers(source: string): string[] {
-  return [
+  const specifiers = [
     ...source.matchAll(/(?:from\s+|import\s*\()\s*["']([^"']+)["']/g),
   ].map((match) => match[1])
+  // Side-effect imports (`import "@/lib/db"`) have no `from`/parentheses.
+  for (const match of source.matchAll(/^\s*import\s+["']([^"']+)["']/gm)) {
+    specifiers.push(match[1])
+  }
+  return specifiers
 }
 
 describe("server-only import modules", () => {

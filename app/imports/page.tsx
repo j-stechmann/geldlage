@@ -28,7 +28,6 @@ import {
 import { importProgressPercent } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
-  importStageLabel,
   isPollableImportStatus,
   isTerminalImportStatus,
 } from "@/lib/import/status"
@@ -239,11 +238,11 @@ function ActiveImportCard() {
           >
             {batchRecompleted && batch.status === "completed"
               ? "Kategorisierung abgeschlossen"
-              : rerunLabeling
-                ? "Kategorien werden erneut ermittelt…"
-                : terminal || polling
-                  ? importStageLabel(batch.status)
-                  : `Unbekannter Status (${batch.status})`}
+              : terminal || polling
+                ? // Compact badge: the card description carries the long stage
+                  // sentence (and the original counts would crowd the title).
+                  importHistoryStatusLabel(batch.status)
+                : `Unbekannter Status (${batch.status})`}
           </Badge>
         </div>
         <CardDescription>

@@ -57,12 +57,16 @@ problem is discovery, not progress transport.
      time: a re-pointed batch leaves a newer marker for a batch the server no
      longer returns, and a marker-time trim would evict a just-acknowledged
      older outcome and replay it on every load. Every outcome the bootstrap
-     still returns is re-touched on load, so it stays ahead of older
-     acknowledgments that are no longer surfaced. Written to `localStorage`
-     and mirrored to `sessionStorage`; both copies carry `savedAt` for
-     diagnostics — reads union both. Acknowledgment reads merge both copies
-     (newest marker per batch, newest action time per batch), so private mode
-     or a quota-blocked copy cannot hide a marker the other copy still has.
+     still returns that is already acknowledged is re-touched on load, so it
+     stays ahead of older acknowledgments that are no longer surfaced. A
+     legacy copy without `ackedAt` ranks its markers below every real
+     acknowledgment (relative legacy order still follows the outcome time),
+     so a server clock ahead of the client cannot evict a fresh
+     acknowledgment. Written to `localStorage` and mirrored to
+     `sessionStorage`; both copies carry `savedAt` for diagnostics — reads
+     union both. Acknowledgment reads merge both copies (newest marker per
+     batch, newest action time per batch), so private mode or a quota-blocked
+     copy cannot hide a marker the other copy still has.
    - `geldlage.import.dismissed.<storageId>` —
      `{version: 1, savedAt, entries, entryAt}`, where `entries` is the batch
      id + completion epoch and `entryAt` is the time of the last explicit
@@ -125,9 +129,14 @@ problem is discovery, not progress transport.
    cannot follow it. A terminal for a batch this tab is already observing — a
    local upload whose 202 arrived in time, or the discovered active batch — is
    always announced even on a first visit: suppressing the user's own live
-   outcome as "history" would silently swallow the completion/failure. A
-   freshly loaded page writes an empty store so the next completion is not
-   mistaken for a first visit.
+   outcome as "history" would silently swallow the completion/failure.
+   Terminal cards are otherwise toast-only so a transition is not announced
+   twice; when the shared acknowledgment suppresses the toast because another
+   tab already announced it, a tab that displays the finished card announces
+   its filename + terminal stage once through the pill's live region instead
+   of leaving a screen-reader user with a silent visual change. A freshly
+   loaded page writes an empty store so the next completion is not mistaken
+   for a first visit.
 
 4. **Observation, not just display.** Up to 25 locally started batches stay
    observed for the tab session (the oldest is evicted), and the discovered

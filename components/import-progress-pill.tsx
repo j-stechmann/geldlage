@@ -38,6 +38,8 @@ export function ImportProgressPill() {
     batchRecompleted,
     activeBatchId,
     terminalAnnouncement,
+    hasAnnouncedTerminal,
+    markAnnouncedTerminal,
     clearActive,
   } = useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
@@ -54,8 +56,6 @@ export function ImportProgressPill() {
   const dismissingRef = useRef(false)
   /** Last batch id while the pill was visible, for a cross-tab/404 unmount. */
   const lastBatchIdRef = useRef<string | null>(null)
-  /** Terminal announced through the live region after a cross-tab ack. */
-  const announcedTerminalRef = useRef<string | null>(null)
   const currentBatchId = batch?.id ?? activeBatchId
   useEffect(() => {
     if (currentBatchId === null) return
@@ -222,6 +222,15 @@ export function ImportProgressPill() {
   // mount guarantees a content change for screen readers (and avoids
   // setState-in-effect).
   const batchUpdatedAt = batch?.updatedAt
+  const terminalSummary =
+    batch === null
+      ? ""
+      : [
+          batchStatus === "failed" ? importErrorText(batch.error) : "",
+          missingCategorySummary(batch),
+        ]
+          .filter(Boolean)
+          .join(" · ")
   useEffect(() => {
     const node = statusRef.current
     if (!node) return
@@ -234,19 +243,18 @@ export function ImportProgressPill() {
       terminalMarker !== null &&
       terminalAnnouncement?.batchId === batchId &&
       terminalAnnouncement.marker === terminalMarker
-    const announcementKey = acknowledgedTerminal
-      ? `${batchId}:${terminalMarker}`
-      : null
     if (
-      announcementKey !== null &&
-      announcedTerminalRef.current !== announcementKey
+      acknowledgedTerminal &&
+      batchId !== undefined &&
+      terminalMarker !== null &&
+      !hasAnnouncedTerminal(batchId, terminalMarker)
     ) {
-      announcedTerminalRef.current = announcementKey
+      markAnnouncedTerminal(batchId, terminalMarker)
       node.textContent = `Import ${fileName}: ${
         batchRecompleted && batchStatus === "completed"
           ? "Kategorisierung abgeschlossen"
           : importStageLabel(batchStatus ?? "")
-      }`
+      }${terminalSummary ? ` · ${terminalSummary}` : ""}`
       return
     }
     node.textContent =
@@ -265,8 +273,11 @@ export function ImportProgressPill() {
     batchUpdatedAt,
     batchRecompleted,
     fileName,
+    hasAnnouncedTerminal,
+    markAnnouncedTerminal,
     rerunLabeling,
     terminalAnnouncement,
+    terminalSummary,
   ])
 
   // Only a known active stage keeps running in the background; terminal and
