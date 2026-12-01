@@ -116,7 +116,7 @@ non-user-scoped active statuses) plus
 `import_batches_user_created_id_idx` on `(user_id, created_at, id)` and
 `import_batches_user_updated_id_idx` on `(user_id, updated_at, id)` for the
 ordered user-scoped reads: the page-load bootstrap
-(`GET /api/imports/current`: newest active batch, recent terminal outcomes) and
+(`GET /api/imports/current`: newest active batch, recent completed/failed outcomes) and
 the 5 s import history. The terminal window and history are sort-free; the
 active pick filters a tiny set, so it may sort those few rows after the status
 index. The id column makes the newest-first tie-break deterministic; a
