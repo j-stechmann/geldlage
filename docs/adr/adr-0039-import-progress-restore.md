@@ -58,8 +58,8 @@ problem is discovery, not progress transport.
      not already visible offers a **"Fortschritt anzeigen"** control that
      removes the persisted entry (and the in-memory dismissal), focuses the
      pill, and re-opens it. The active control is a minimize (minus) button
-     that confirms "Import läuft weiter"; only a terminal hint uses the close
-     X. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
+     that confirms "Import läuft weiter"; only a terminal/unknown-status hint
+     uses the close X. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
      persisted epoch as covering the same or an older snapshot, and only a
      higher live epoch as a new run, so a stale tab cannot resurrect a batch
      another tab already dismissed for a newer run (an explicit "Fortschritt

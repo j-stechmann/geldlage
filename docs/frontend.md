@@ -449,7 +449,7 @@ reload.
 Dismissing the pill hides only that batch, not a different discovered import
 that is still running. The active control is a minimize (minus) button, not a
 cancel X, and hiding it confirms "Import läuft weiter" so a touch user who
-never sees the title is not misled; a terminal hint keeps the X. The imports
+never sees the title is not misled; a terminal/unknown hint keeps the X. The imports
 history row for an active batch that is not already visible offers
 **"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
 in-memory one), moves keyboard focus to the restored pill, and brings it back. An

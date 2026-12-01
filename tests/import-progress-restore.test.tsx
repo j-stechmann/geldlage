@@ -35,6 +35,7 @@ const DISMISSED_KEY_1 = `geldlage.import.dismissed.${STORAGE_ID_1}`
 
 function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
   const status = overrides.status ?? "labeling"
+  const updatedAt = overrides.updatedAt ?? "2026-01-01T10:00:00.000Z"
   return {
     id: "batch-1",
     userId: 1,
@@ -52,8 +53,10 @@ function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
     labelsDone: status === "completed" ? 10 : 2,
     labelsFailed: 0,
     createdAt: "2026-01-01T10:00:00.000Z",
-    updatedAt: "2026-01-01T10:00:00.000Z",
-    completedAt: null,
+    updatedAt,
+    // The pipeline writes completedAt on completion; a failed/active fixture
+    // leaves it unset unless a test models a re-pointed run explicitly.
+    completedAt: status === "completed" ? updatedAt : null,
     ...overrides,
   }
 }

@@ -54,7 +54,10 @@ function seedBatch(
       status,
       createdAt,
       updatedAt,
-      completedAt,
+      // A completed row is written with its completion epoch by the pipeline;
+      // failed/active fixtures correctly leave it unset unless a test needs a
+      // re-pointed run (an active status with a previous epoch).
+      completedAt: completedAt ?? (status === "completed" ? updatedAt : null),
     })
     .run()
   return id
