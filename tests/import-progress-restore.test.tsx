@@ -899,6 +899,69 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("does not persist a terminal-card dismissal across a re-point", async () => {
+    const completed = batch({ id: "batch-1", status: "completed" })
+    const rePointed = batch({
+      id: "batch-1",
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+
+    function Controls() {
+      const { startPolling, clearActive } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => startPolling("batch-1") },
+          "start"
+        ),
+        createElement("button", { onClick: clearActive }, "dismiss")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/batch-1", json: completed },
+    ])
+
+    const first = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    expect(await screen.findByText("Import abgeschlossen")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("dismiss"))
+    await waitFor(() =>
+      expect(screen.queryByText("Import abgeschlossen")).not.toBeInTheDocument()
+    )
+
+    // A terminal dismissal is session-only; only a re-point makes it active.
+    const raw = localStorage.getItem(DISMISSED_KEY_1)
+    expect(
+      raw ? (JSON.parse(raw) as { entries: unknown[] }).entries : []
+    ).toEqual([])
+
+    // A reload that discovers the re-pointed run must show it again.
+    first.unmount()
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: rePointed }) },
+      { url: "/api/imports/batch-1", json: rePointed },
+    ])
+    renderProvider()
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+  })
+
   it("never renders a persisted dismissed batch, not even for one frame", async () => {
     const active = batch()
     localStorage.setItem(
