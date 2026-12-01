@@ -21,10 +21,10 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
-  missingCategoryLabel,
+  missingCategorySummary,
   rowsLabel,
 } from "@/lib/import/format"
-import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
+import { importProgressPercent } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
   isPollableImportStatus,
@@ -191,7 +191,7 @@ function ActiveImportCard() {
     batch.rowsTotal,
     false
   )
-  const missing = missingLabelCount(batch)
+  const missingSummary = missingCategorySummary(batch)
   const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
   const ageSuffix = age ? ` · ${age}` : ""
 
@@ -218,7 +218,7 @@ function ActiveImportCard() {
           {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
           {duplicateLabel(batch.rowsDuplicate)}
           {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
-          {terminal && missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""}
+          {terminal && missingSummary ? ` · ${missingSummary}` : ""}
           {ageSuffix}
         </CardDescription>
       </CardHeader>
@@ -316,8 +316,8 @@ function HistoryTable() {
                       ? ` · ${b.rowsUpdated} aktualisiert`
                       : ""}
                     {isTerminalImportStatus(b.status) &&
-                    missingLabelCount(b) > 0
-                      ? ` · ${missingCategoryLabel(missingLabelCount(b))}`
+                    missingCategorySummary(b)
+                      ? ` · ${missingCategorySummary(b)}`
                       : ""}
                     {isTerminalImportStatus(b.status)
                       ? ` · Beendet ${new Date(b.updatedAt).toLocaleString(

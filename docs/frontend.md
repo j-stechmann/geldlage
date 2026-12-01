@@ -405,12 +405,13 @@ not replay a stack of stale "Import abgeschlossen" toasts or an old failure
 that a later success superseded
 ([ADR-0039](adr/adr-0039-import-progress-restore.md)).
 
-For a terminal batch, the shared "ohne Kategorie" count appears in the
-completed pill, the active card and the history row, and the completion toast
-includes it too. It is computed as `labelsTotal − labelsDone`, i.e. failed
-**and** exhausted-pending rows; a batch with 7 done, 1 failed and 2
-exhausted-pending rows reads "3 Zeilen ohne Kategorie" everywhere it is
-shown (and "1 Zeile ohne Kategorie" in the singular).
+For a terminal batch, the shared "ohne Kategorie" summary appears in the
+completed/failed pill, the active card, the history row and the
+completion/failure toast. It is computed as `labelsTotal − labelsDone`, i.e.
+failed **and** exhausted-pending rows, and appends the failed share whenever
+it is non-zero: a batch with 7 done, 1 failed and 2 exhausted-pending rows
+reads "3 Zeilen ohne Kategorie, davon 1 fehlgeschlagen" everywhere it is shown
+(and "1 Zeile ohne Kategorie" in the singular).
 
 Failed batches translate the known persisted parser/job/upload messages
 (restart sentinel, missing preamble/column, invalid row, unassignable account,

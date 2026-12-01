@@ -9,9 +9,8 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
-  missingCategoryLabel,
+  missingCategorySummary,
 } from "@/lib/import/format"
-import { missingLabelCount } from "@/lib/import/progress"
 import { importPollInterval, isTerminalImportStatus } from "@/lib/import/status"
 import {
   emptyAckStore,
@@ -104,10 +103,9 @@ function announceTerminalBatch(
   // bootstrap or a poll that resumed after the tab was backgrounded.
   const age = importOutcomeAge(batch.updatedAt)
   const ageSuffix = age ? ` · ${age}` : ""
+  const missingSummary = missingCategorySummary(batch)
+  const missingSuffix = missingSummary ? ` · ${missingSummary}` : ""
   if (batch.status === "completed") {
-    const missing = missingLabelCount(batch)
-    const missingSuffix =
-      missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""
     toast.success("Import abgeschlossen", {
       description: `${batch.rowsImported} neu, ${duplicateLabel(
         batch.rowsDuplicate
@@ -122,9 +120,6 @@ function announceTerminalBatch(
     void queryClient.invalidateQueries({ queryKey: ["prediction"] })
   }
   if (batch.status === "failed") {
-    const missing = missingLabelCount(batch)
-    const missingSuffix =
-      missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""
     toast.error("Import fehlgeschlagen", {
       description: `${batch.fileName}: ${importErrorText(batch.error)}${missingSuffix}${ageSuffix}`,
     })

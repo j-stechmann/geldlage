@@ -11,9 +11,9 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
-  missingCategoryLabel,
+  missingCategorySummary,
 } from "@/lib/import/format"
-import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
+import { importProgressPercent } from "@/lib/import/progress"
 import {
   importStageLabel,
   isPollableImportStatus,
@@ -178,7 +178,7 @@ export function ImportProgressPill() {
     batch.rowsTotal,
     false
   )
-  const missing = missingLabelCount(batch)
+  const missingSummary = missingCategorySummary(batch)
   const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
   const ageSuffix = age ? ` · ${age}` : ""
 
@@ -251,19 +251,15 @@ export function ImportProgressPill() {
         <p className="text-xs break-words text-muted-foreground">
           {batch.rowsImported} neu · {duplicateLabel(batch.rowsDuplicate)}
           {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
-          {missing > 0
-            ? ` · ${missingCategoryLabel(missing)}${
-                batch.labelsFailed > 0
-                  ? `, davon ${batch.labelsFailed} fehlgeschlagen`
-                  : ""
-              } (erneut versuchen auf der Imports-Seite)`
+          {missingSummary
+            ? ` · ${missingSummary} (erneut versuchen auf der Imports-Seite)`
             : ""}
           {ageSuffix}
         </p>
       ) : (
         <p className="text-xs break-words text-destructive">
           {importErrorText(batch.error)}
-          {missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""}
+          {missingSummary ? ` · ${missingSummary}` : ""}
           {ageSuffix}
         </p>
       )}

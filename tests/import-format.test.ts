@@ -4,6 +4,7 @@ import {
   importErrorText,
   importOutcomeAge,
   missingCategoryLabel,
+  missingCategorySummary,
   rowsLabel,
 } from "@/lib/import/format"
 import {
@@ -39,6 +40,32 @@ describe("missingCategoryLabel", () => {
   it("keeps the noun and singularizes one missing row", () => {
     expect(missingCategoryLabel(1)).toBe("1 Zeile ohne Kategorie")
     expect(missingCategoryLabel(3)).toBe("3 Zeilen ohne Kategorie")
+  })
+})
+
+describe("missingCategorySummary", () => {
+  it("includes the failed share consistently and is empty when nothing is missing", () => {
+    expect(
+      missingCategorySummary({
+        labelsTotal: 10,
+        labelsDone: 10,
+        labelsFailed: 0,
+      })
+    ).toBe("")
+    expect(
+      missingCategorySummary({
+        labelsTotal: 10,
+        labelsDone: 7,
+        labelsFailed: 0,
+      })
+    ).toBe("3 Zeilen ohne Kategorie")
+    expect(
+      missingCategorySummary({
+        labelsTotal: 10,
+        labelsDone: 7,
+        labelsFailed: 1,
+      })
+    ).toBe("3 Zeilen ohne Kategorie, davon 1 fehlgeschlagen")
   })
 })
 

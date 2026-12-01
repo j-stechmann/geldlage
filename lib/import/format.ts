@@ -1,7 +1,9 @@
 /**
  * Client-safe German import copy (toast, pill, history). No DB imports.
  */
+import type { ImportBatchRow } from "@/lib/contracts/imports"
 import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
+import { missingLabelCount } from "@/lib/import/progress"
 
 /** German duplicate count used by the import toast, pill and history. */
 export function duplicateLabel(count: number): string {
@@ -19,6 +21,21 @@ export function rowsLabel(count: number): string {
  */
 export function missingCategoryLabel(count: number): string {
   return `${rowsLabel(count)} ohne Kategorie`
+}
+
+/**
+ * The one terminal "ohne Kategorie" suffix shared by the pill, card, history
+ * and toast. The failed share is included everywhere (not only the pill) so
+ * the surfaces cannot disagree about how many rows need a retry.
+ */
+export function missingCategorySummary(
+  batch: Pick<ImportBatchRow, "labelsTotal" | "labelsDone" | "labelsFailed">
+): string {
+  const missing = missingLabelCount(batch)
+  if (missing === 0) return ""
+  const failed =
+    batch.labelsFailed > 0 ? `, davon ${batch.labelsFailed} fehlgeschlagen` : ""
+  return `${missingCategoryLabel(missing)}${failed}`
 }
 
 /** Relative German age for outcomes older than a minute; "" otherwise. */
