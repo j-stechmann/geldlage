@@ -48,14 +48,18 @@ problem is discovery, not progress transport.
      timestamp. **Terminal** card dismissals are session-only: a terminal
      batch is never restored as an active card, and a re-point must show the
      new run. In-memory dismissals hide the batch for the rest of the tab
-     session in all cases.
+     session in all cases. The imports history row for an active batch offers
+     a **"Fortschritt anzeigen"** control that removes the persisted entry (and
+     the in-memory dismissal) and re-opens the pill; the X's tooltip states
+     that the import keeps running.
 
 3. **Announcement policy.** A browser with an existing ack store announces
-   every unacknowledged outcome in the window, oldest first. A first visit
-   (no store yet) silently acknowledges the history and surfaces only the
-   newest outcome when it is a failure, so a new device does not replay stale
-   success toasts. A freshly loaded page writes an empty store so the next
-   completion is not mistaken for a first visit.
+   every unacknowledged outcome in the window, oldest first; replayed toasts
+   carry the outcome's relative age so a stale outcome is not mistaken for a
+   live one. A first visit (no store yet) silently acknowledges the history
+   and surfaces only the newest outcome when it is a failure, so a new device
+   does not replay stale success toasts. A freshly loaded page writes an empty
+   store so the next completion is not mistaken for a first visit.
 
 4. **Observation, not just display.** Every locally started batch stays
    observed for the tab session, and the discovered batch is observed

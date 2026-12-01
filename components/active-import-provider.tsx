@@ -5,8 +5,16 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { apiFetch } from "@/lib/api-fetch"
-import { duplicateLabel, importErrorText } from "@/lib/import/format"
-import { isTerminalImportStatus } from "@/lib/import/status"
+import {
+  duplicateLabel,
+  importErrorText,
+  importOutcomeAge,
+  missingLabelCount,
+} from "@/lib/import/format"
+import {
+  isPollableImportStatus,
+  isTerminalImportStatus,
+} from "@/lib/import/status"
 import {
   IMPORT_RECENT_OUTCOME_LIMIT,
   type ImportBatchRow,
@@ -17,6 +25,7 @@ interface ActiveImportContextValue {
   activeBatchId: string | null
   batch: ImportBatchRow | null
   startPolling: (batchId: string) => void
+  showBatch: (batchId: string) => void
   clearActive: () => void
 }
 
@@ -24,6 +33,7 @@ const ActiveImportContext = React.createContext<ActiveImportContextValue>({
   activeBatchId: null,
   batch: null,
   startPolling: () => {},
+  showBatch: () => {},
   clearActive: () => {},
 })
 
@@ -220,6 +230,22 @@ function writeDismissed(storageId: string, newlyDismissed: DismissedEntry[]) {
   )
 }
 
+/** Undo a dismissal so the pill can be shown again. */
+function removeDismissed(storageId: string, id: string) {
+  const entries = readDismissed(storageId)
+  if (!entries) return
+  const next = entries.filter((entry) => entry.id !== id)
+  if (next.length === entries.length) return
+  const store: DismissedStore = {
+    version: DISMISSED_STORE_VERSION,
+    entries: next,
+  }
+  writeStorage(
+    dismissedStorageKey(storageId),
+    JSON.stringify({ ...store, savedAt: Date.now() })
+  )
+}
+
 function markerFor(batch: ImportBatchRow): string {
   return `${batch.status}:${batch.updatedAt}`
 }
@@ -335,7 +361,8 @@ function announceTerminalBatch(
   batch: ImportBatchRow,
   queryClient: QueryClient,
   ackStoreRef: { current: AckStore },
-  storageId: string | null
+  storageId: string | null,
+  replayed = false
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
@@ -348,13 +375,17 @@ function announceTerminalBatch(
     }
   }
   if (isAcknowledged(ackStoreRef.current, batch)) return
+  const age = replayed ? importOutcomeAge(batch.updatedAt) : ""
+  const ageSuffix = age ? ` · ${age}` : ""
   if (batch.status === "completed") {
+    const missing = missingLabelCount(batch)
+    const missingSuffix = missing > 0 ? ` · ${missing} ohne Kategorie` : ""
     toast.success("Import abgeschlossen", {
       description: `${batch.rowsImported} neu, ${duplicateLabel(
         batch.rowsDuplicate
       )}${
         batch.rowsUpdated > 0 ? `, ${batch.rowsUpdated} aktualisiert` : ""
-      } (${batch.fileName})`,
+      } (${batch.fileName})${missingSuffix}${ageSuffix}`,
     })
     void queryClient.invalidateQueries({ queryKey: ["analytics"] })
     void queryClient.invalidateQueries({ queryKey: ["transactions"] })
@@ -364,7 +395,7 @@ function announceTerminalBatch(
   }
   if (batch.status === "failed") {
     toast.error("Import fehlgeschlagen", {
-      description: `${importErrorText(batch.error)} (${batch.fileName})`,
+      description: `${importErrorText(batch.error)} (${batch.fileName})${ageSuffix}`,
     })
     void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
@@ -394,7 +425,8 @@ function importBatchQuery(
     refetchInterval: (query: { state: { data?: ImportBatchRow | null } }) => {
       if (query.state.data === null) return false
       const status = query.state.data?.status
-      return status && isTerminalImportStatus(status) ? false : 1000
+      if (status === undefined) return 1000
+      return isPollableImportStatus(status) ? 1000 : false
     },
   }
 }
@@ -556,7 +588,13 @@ export function ActiveImportProvider({
       const latest = allOutcomes.at(-1)
       for (const terminal of pending) {
         if (terminal.id === latest?.id && terminal.status === "failed") {
-          announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
+          announceTerminalBatch(
+            terminal,
+            queryClient,
+            ackStoreRef,
+            storageId,
+            true
+          )
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
         }
@@ -566,7 +604,7 @@ export function ActiveImportProvider({
     }
 
     for (const terminal of pending) {
-      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
+      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId, true)
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 
@@ -686,6 +724,20 @@ export function ActiveImportProvider({
     })
   }, [])
 
+  const showBatch = React.useCallback(
+    (batchId: string) => {
+      dismissedRef.current.delete(batchId)
+      pendingDismissalsRef.current = pendingDismissalsRef.current.filter(
+        (entry) => entry.id !== batchId
+      )
+      setDismissedBatchIds(new Set(dismissedRef.current))
+      const storageId = storageIdRef.current
+      if (storageId !== null) removeDismissed(storageId, batchId)
+      startPolling(batchId)
+    },
+    [startPolling]
+  )
+
   const clearActive = React.useCallback(() => {
     // Hide exactly the batch being dismissed. A tab-wide flag would also hide
     // a different discovered import that is still running. Pass the loaded
@@ -713,8 +765,14 @@ export function ActiveImportProvider({
   ])
 
   const value = React.useMemo(
-    () => ({ activeBatchId, batch: batch ?? null, startPolling, clearActive }),
-    [activeBatchId, batch, startPolling, clearActive]
+    () => ({
+      activeBatchId,
+      batch: batch ?? null,
+      startPolling,
+      showBatch,
+      clearActive,
+    }),
+    [activeBatchId, batch, startPolling, showBatch, clearActive]
   )
 
   return (

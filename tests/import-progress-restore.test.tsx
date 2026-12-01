@@ -23,6 +23,7 @@ const ACK_KEY_2 = `geldlage.import.acknowledged.${STORAGE_ID_2}`
 const DISMISSED_KEY_1 = `geldlage.import.dismissed.${STORAGE_ID_1}`
 
 function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
+  const status = overrides.status ?? "labeling"
   return {
     id: "batch-1",
     userId: 1,
@@ -30,14 +31,14 @@ function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
     accountId: null,
     snapshotDate: null,
     snapshotAmountCents: null,
-    status: "labeling",
+    status,
     error: null,
     rowsTotal: 10,
     rowsImported: 10,
     rowsDuplicate: 0,
     rowsUpdated: 0,
     labelsTotal: 10,
-    labelsDone: 2,
+    labelsDone: status === "completed" ? 10 : 2,
     labelsFailed: 0,
     createdAt: "2026-01-01T10:00:00.000Z",
     updatedAt: "2026-01-01T10:00:00.000Z",
@@ -171,6 +172,9 @@ describe("import progress discovery", () => {
     expect(
       screen.getByRole("region", { name: "Import-Fortschritt" })
     ).toBeInTheDocument()
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Import umsatz.csv: Kategorien werden ermittelt…"
+    )
   })
 
   it("uses the singular duplicate count in the completion toast", async () => {
@@ -187,7 +191,7 @@ describe("import progress discovery", () => {
     renderProvider()
 
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
-    expect(success.mock.calls[0]?.[1]?.description).toBe(
+    expect(success.mock.calls[0]?.[1]?.description).toContain(
       "10 neu, 1 Duplikat (umsatz.csv)"
     )
   })
@@ -224,7 +228,9 @@ describe("import progress discovery", () => {
 
     fireEvent.click(screen.getByText("start"))
     expect(
-      await screen.findByText("Vom Serverneustart unterbrochen")
+      await screen.findByText(
+        "Der Import wurde durch einen Serverneustart unterbrochen."
+      )
     ).toBeInTheDocument()
   })
 
@@ -450,12 +456,11 @@ describe("import progress discovery", () => {
     renderProvider()
 
     await waitFor(() => expect(success).toHaveBeenCalledTimes(2))
-    expect(
-      success.mock.calls.map(([, options]) => options?.description)
-    ).toEqual([
-      "10 neu, 0 Duplikate (older.csv)",
-      "10 neu, 0 Duplikate (newer.csv)",
-    ])
+    const descriptions = success.mock.calls.map(
+      ([, options]) => options?.description
+    )
+    expect(descriptions[0]).toContain("10 neu, 0 Duplikate (older.csv)")
+    expect(descriptions[1]).toContain("10 neu, 0 Duplikate (newer.csv)")
     expect(storedAcks()?.batches[older.id]).toBe(marker(older))
     expect(storedAcks()?.batches[newer.id]).toBe(marker(newer))
   })
@@ -1084,6 +1089,90 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0]?.[1]?.description).toContain("local.csv")
     expect(screen.queryByText("local.csv")).not.toBeInTheDocument()
+  })
+
+  it("dismisses through the pill's actual close button and persists it", async () => {
+    const active = batch()
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderProvider()
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Import-Fortschritt ausblenden" })
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Kategorien werden ermittelt…")
+      ).not.toBeInTheDocument()
+    )
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+      ) as {
+        version: number
+        entries: Array<{ id: string; completedAt: string | null }>
+      }
+      expect(store.entries.find((entry) => entry.id === active.id)).toEqual({
+        id: active.id,
+        completedAt: active.completedAt,
+      })
+    })
+  })
+
+  it("shows a dismissed batch again via showBatch", async () => {
+    const active = batch()
+
+    function Controls() {
+      const { showBatch, clearActive } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement("button", { onClick: clearActive }, "dismiss"),
+        createElement("button", { onClick: () => showBatch("batch-1") }, "show")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByText("dismiss"))
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Kategorien werden ermittelt…")
+      ).not.toBeInTheDocument()
+    )
+
+    fireEvent.click(screen.getByText("show"))
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+      ) as { entries: Array<{ id: string }> }
+      expect(store.entries.some((entry) => entry.id === active.id)).toBe(false)
+    })
   })
 
   it("re-shows the discovered import after dismissing a locally started batch", async () => {

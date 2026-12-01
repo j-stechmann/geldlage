@@ -36,6 +36,14 @@ export function isTerminalImportStatus(
   return status === "completed" || status === "failed"
 }
 
+/**
+ * Only the known active stages keep the 1 Hz poll alive. An unknown persisted
+ * status must not turn into an infinite poll while rendering verbatim.
+ */
+export function isPollableImportStatus(status: string): boolean {
+  return status === "parsing" || status === "importing" || status === "labeling"
+}
+
 /** Long-form stage labels for the floating progress pill / active card. */
 export const IMPORT_STAGE_LABELS: Record<ImportStatus, string> = {
   parsing: "CSV wird gelesen…",

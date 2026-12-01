@@ -17,7 +17,13 @@ import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
-import { duplicateLabel, importErrorText } from "@/lib/import/format"
+import {
+  duplicateLabel,
+  importErrorText,
+  importProgressPercent,
+  missingLabelCount,
+  rowsLabel,
+} from "@/lib/import/format"
 import {
   importHistoryStatusLabel,
   isTerminalImportStatus,
@@ -167,20 +173,15 @@ function ActiveImportCard() {
   if (!batch || !activeBatchId) return null
 
   const terminal = isTerminalImportStatus(batch.status)
-  const labelProgress =
-    batch.labelsTotal > 0
-      ? Math.round(
-          ((batch.labelsDone + batch.labelsFailed) / batch.labelsTotal) * 100
-        )
-      : 0
-  const rowProgress =
-    batch.rowsTotal > 0
-      ? Math.round(
-          ((batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated) /
-            batch.rowsTotal) *
-            100
-        )
-      : 0
+  const labelProgress = importProgressPercent(
+    batch.labelsDone + batch.labelsFailed,
+    batch.labelsTotal
+  )
+  const rowProgress = importProgressPercent(
+    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated,
+    batch.rowsTotal
+  )
+  const missing = missingLabelCount(batch)
 
   return (
     <Card>
@@ -200,33 +201,43 @@ function ActiveImportCard() {
           </Badge>
         </div>
         <CardDescription>
-          {batch.rowsTotal} Zeilen · {batch.rowsImported} neu ·{" "}
+          {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
           {duplicateLabel(batch.rowsDuplicate)} · {batch.rowsUpdated}{" "}
           aktualisiert
+          {missing > 0 ? ` · ${missing} ohne Kategorie` : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {!terminal && (
           <>
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                <span>Speichern</span>
-                <span>
-                  {batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated}
-                  /{batch.rowsTotal}
-                </span>
+            {batch.rowsTotal > 0 && (
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                  <span>Speichern</span>
+                  <span>
+                    {batch.rowsImported +
+                      batch.rowsDuplicate +
+                      batch.rowsUpdated}
+                    /{batch.rowsTotal}
+                  </span>
+                </div>
+                <Progress value={rowProgress} aria-label="Speichern" />
               </div>
-              <Progress value={rowProgress} aria-label="Speichern" />
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                <span>Kategorisierung</span>
-                <span>
-                  {batch.labelsDone}/{batch.labelsTotal}
-                </span>
+            )}
+            {batch.labelsTotal > 0 && (
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                  <span>Kategorisierung</span>
+                  <span>
+                    {batch.labelsDone + batch.labelsFailed}/{batch.labelsTotal}
+                    {batch.labelsFailed > 0
+                      ? ` (${batch.labelsFailed} fehlgeschlagen)`
+                      : ""}
+                  </span>
+                </div>
+                <Progress value={labelProgress} aria-label="Kategorisierung" />
               </div>
-              <Progress value={labelProgress} aria-label="Kategorisierung" />
-            </div>
+            )}
           </>
         )}
         {batch.status === "failed" && (
@@ -240,6 +251,7 @@ function ActiveImportCard() {
 }
 
 function HistoryTable() {
+  const { showBatch } = useActiveImport()
   const { data, isLoading } = useQuery<ImportHistoryResponse>({
     queryKey: ["imports"],
     queryFn: async () => {
@@ -275,8 +287,8 @@ function HistoryTable() {
                     {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
                     {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)} ·{" "}
                     {b.rowsUpdated} aktualisiert
-                    {b.labelsFailed > 0
-                      ? ` · ${b.labelsFailed} ohne Kategorie`
+                    {missingLabelCount(b) > 0
+                      ? ` · ${missingLabelCount(b)} ohne Kategorie`
                       : ""}
                   </p>
                   {b.error && (
@@ -285,17 +297,28 @@ function HistoryTable() {
                     </p>
                   )}
                 </div>
-                <Badge
-                  variant={
-                    b.status === "failed"
-                      ? "destructive"
-                      : b.status === "completed"
-                        ? "secondary"
-                        : "default"
-                  }
-                >
-                  {importHistoryStatusLabel(b.status)}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {!isTerminalImportStatus(b.status) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => showBatch(b.id)}
+                    >
+                      Fortschritt anzeigen
+                    </Button>
+                  )}
+                  <Badge
+                    variant={
+                      b.status === "failed"
+                        ? "destructive"
+                        : b.status === "completed"
+                          ? "secondary"
+                          : "default"
+                    }
+                  >
+                    {importHistoryStatusLabel(b.status)}
+                  </Badge>
+                </div>
               </div>
             ))}
           </div>
