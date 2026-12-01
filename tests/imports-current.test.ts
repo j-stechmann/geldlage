@@ -481,6 +481,34 @@ describe("GET /api/imports/current", () => {
     expect(body.batches).toHaveLength(51)
   })
 
+  it("keeps the oldest stuck run when more than 50 batches are active", async () => {
+    seedBatch(
+      userA,
+      "oldest-stuck",
+      "labeling",
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-01T00:00:00.000Z"
+    )
+    for (let i = 0; i < 51; i++) {
+      seedBatch(
+        userA,
+        `active-${String(i).padStart(2, "0")}`,
+        "labeling",
+        `2026-02-01T12:${String(i).padStart(2, "0")}:00.000Z`
+      )
+    }
+
+    const res = await getHistory(
+      await authedRequest("http://test/api/imports/history", userA)
+    )
+    const body = await res.json()
+
+    expect(body.batches.map((b: { id: string }) => b.id)).toContain(
+      "oldest-stuck"
+    )
+    expect(body.batches).toHaveLength(52)
+  })
+
   it("breaks history creation-time ties deterministically", async () => {
     seedBatch(userA, "tie-a", "completed", "2026-02-01T10:00:00.000Z")
     seedBatch(userA, "tie-b", "failed", "2026-02-01T10:00:00.000Z")

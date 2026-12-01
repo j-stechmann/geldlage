@@ -29,9 +29,12 @@ export async function GET(request: NextRequest) {
     // merge it would be in neither the bootstrap (only the newest active) nor
     // the history, so the documented "Fortschritt anzeigen" recovery path
     // would silently disappear. Label-rule re-points can fan out to many
-    // batches, so the extra read is independently bounded.
+    // batches, so the extra read is independently bounded and oldest-first:
+    // the recovery target is the old stuck run, not the newest re-point.
     const byId = new Map(recent.map((batch) => [batch.id, batch]))
-    for (const active of activeImportsQuery(tx, session.uid).limit(50).all()) {
+    for (const active of activeImportsQuery(tx, session.uid, "oldest")
+      .limit(50)
+      .all()) {
       byId.set(active.id, active)
     }
     return [...byId.values()].sort((a, b) =>

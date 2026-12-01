@@ -297,7 +297,9 @@ describe("import progress discovery", () => {
     )
 
     fireEvent.click(screen.getByText("start"))
-    expect(await screen.findByText("queued")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Unbekannter Status (queued)")
+    ).toBeInTheDocument()
     const unknownCalls = () =>
       calls.filter((call) => call.url.includes("/api/imports/unknown")).length
     expect(unknownCalls()).toBe(1)
@@ -320,7 +322,9 @@ describe("import progress discovery", () => {
       })
     )
     await waitFor(() =>
-      expect(screen.queryByText("queued")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("Unbekannter Status (queued)")
+      ).not.toBeInTheDocument()
     )
     // A hint has no completion epoch and is not pollable; hiding it must not
     // persist across reloads like a real active-run dismissal.
@@ -1592,7 +1596,7 @@ describe("import progress discovery", () => {
     expect(missingCalls()).toBe(1)
   })
 
-  it("falls back to the discovered batch when a local batch query errors", async () => {
+  it("keeps the local loading pill over a discovered batch when its first fetch errors", async () => {
     const active = batch()
 
     let release!: () => void
@@ -1633,16 +1637,21 @@ describe("import progress discovery", () => {
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
     fireEvent.click(screen.getByText("start"))
-    await waitFor(() =>
-      expect(
-        screen.queryByText("Kategorien werden ermittelt…")
-      ).not.toBeInTheDocument()
-    )
+    expect(
+      await screen.findByText("Import-Fortschritt wird geladen…")
+    ).toBeInTheDocument()
 
     release()
+    // The user's just-started import must not silently hand the pill to the
+    // older discovered batch when its status request fails.
+    await waitFor(() =>
+      expect(
+        screen.getByText("Import-Fortschritt wird geladen…")
+      ).toBeInTheDocument()
+    )
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
-    ).toBeInTheDocument()
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
   })
 
   it("keeps a locally started pill when the first status fetch fails", async () => {
@@ -2177,6 +2186,31 @@ describe("import progress discovery", () => {
       screen.getByText("Kategorisierung abgeschlossen")
     ).toBeInTheDocument()
     expect(screen.queryByText(/10 neu/)).not.toBeInTheDocument()
+  })
+
+  it("announces a re-categorization missed while the page was closed", async () => {
+    const success = vi.spyOn(toast, "success")
+    const first = batch({
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const second = batch({
+      status: "completed",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    seedAcks(ACK_KEY_1, { batches: { [first.id]: marker(first) } })
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [second] }),
+      },
+    ])
+
+    renderProvider()
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    expect(success.mock.calls[0]?.[0]).toBe("Kategorisierung abgeschlossen")
+    expect(success.mock.calls[0]?.[1]?.description).not.toContain("10 neu")
   })
 
   it("announces a re-completion when polling skips the labeling snapshot", async () => {
@@ -4688,6 +4722,26 @@ describe("import browser store", () => {
     expect(entries).toHaveLength(50)
     expect(entries.map((entry) => entry.id)).toContain("first-run")
     expect(entries.map((entry) => entry.id)).toContain("later")
+  })
+
+  it("does not resurrect a removed dismissal from a frozen copy on later writes", () => {
+    const stale = JSON.stringify({
+      version: 1,
+      savedAt: 1,
+      entries: [{ id: "batch-a", completedAt: null }],
+    })
+    localStorage.setItem(DISMISSED_KEY_1, stale)
+    vi.stubGlobal(
+      "sessionStorage",
+      readableButUnwritableStorage({ [DISMISSED_KEY_1]: stale }).storage
+    )
+
+    removeDismissed(STORAGE_ID_1, "batch-a")
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-b", completedAt: null }])
+
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).not.toContain("batch-a")
+    expect(ids).toContain("batch-b")
   })
 
   it("keeps real completion epochs when many loading dismissals exist", () => {

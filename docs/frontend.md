@@ -494,8 +494,9 @@ observation — the discovered poll continues underneath (while the tab is
 visible) so the eventual completion/failure toast still fires; for a batch
 stuck in `labeling` that means one 1 Hz request until the worker drains it or
 the tab closes. Only the known active stages (`parsing`/`importing`/`labeling`)
-poll at 1 Hz; an unknown persisted status is rendered verbatim and stops the
-loop. Up to 25 locally started batches stay observed for the rest of the tab
+poll at 1 Hz; an unknown persisted status stops the loop, shows a German
+"Unbekannter Status (raw)" badge with an unsupported-version hint, and keeps
+the raw value in the history row. Up to 25 locally started batches stay observed for the rest of the tab
 session even after a newer local import replaces them (the oldest is evicted);
 in practice single-flight keeps the active set tiny. A discovered batch that
 finishes while a local batch currently owns the pill is toasted and its

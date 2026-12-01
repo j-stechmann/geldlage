@@ -193,7 +193,9 @@ export function ImportProgressPill() {
     if (!node) return
     node.textContent =
       batchId && batchStatus && fileName && !isTerminalImportStatus(batchStatus)
-        ? `Import ${fileName}: ${importStageLabel(batchStatus)}`
+        ? isPollableImportStatus(batchStatus)
+          ? `Import ${fileName}: ${importStageLabel(batchStatus)}`
+          : `Import ${fileName}: Unbekannter Import-Status`
         : ""
   }, [batchId, batchStatus, fileName])
 
@@ -347,7 +349,9 @@ export function ImportProgressPill() {
           >
             {batchRecompleted && batch.status === "completed"
               ? "Kategorisierung abgeschlossen"
-              : importStageLabel(batch.status)}
+              : terminal || isPollableImportStatus(batch.status)
+                ? importStageLabel(batch.status)
+                : `Unbekannter Status (${batch.status})`}
           </Badge>
           {dismissButton(dismissIsHint)}
         </div>
@@ -388,6 +392,11 @@ export function ImportProgressPill() {
                 aria-valuetext={`${labelsProcessed} von ${batch.labelsTotal}`}
               />
             </div>
+          ) : null}
+          {!isPollableImportStatus(batch.status) ? (
+            <p className="text-xs break-words text-muted-foreground">
+              Dieser Import-Status wird von dieser Version nicht unterstützt.
+            </p>
           ) : null}
         </div>
       ) : batch.status === "completed" ? (

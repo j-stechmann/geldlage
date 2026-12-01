@@ -110,6 +110,69 @@ interface DismissedStore {
 }
 
 const DISMISSED_STORE_VERSION = 1
+const REMOVED_KEY_PREFIX = "geldlage.import.dismissed-removed"
+const REMOVED_STORE_VERSION = 1
+
+interface RemovedStore {
+  version: number
+  ids: Record<string, number>
+}
+
+function removedStorageKey(storageId: string): string {
+  return `${REMOVED_KEY_PREFIX}.${storageId}`
+}
+
+function parseRemoved(raw: string | null): Record<string, number> | null {
+  if (!raw) return null
+  try {
+    const value = JSON.parse(raw) as { version?: unknown; ids?: unknown } | null
+    if (
+      !value ||
+      typeof value !== "object" ||
+      value.version !== REMOVED_STORE_VERSION ||
+      !value.ids ||
+      typeof value.ids !== "object" ||
+      Array.isArray(value.ids)
+    ) {
+      return null
+    }
+    const ids: Record<string, number> = {}
+    for (const [id, at] of Object.entries(value.ids)) {
+      if (typeof at === "number" && Number.isFinite(at)) ids[id] = at
+    }
+    return ids
+  } catch {
+    return null
+  }
+}
+
+/** Union tombstones from both copies, keeping the newest removal time. */
+function readRemoved(storageId: string): Record<string, number> {
+  const key = removedStorageKey(storageId)
+  const ids: Record<string, number> = {}
+  for (const raw of [readRaw("local", key), readRaw("session", key)]) {
+    const parsed = parseRemoved(raw)
+    if (!parsed) continue
+    for (const [id, at] of Object.entries(parsed)) {
+      ids[id] = Math.max(ids[id] ?? 0, at)
+    }
+  }
+  return ids
+}
+
+function writeRemoved(storageId: string, ids: Record<string, number>) {
+  const trimmed = Object.entries(ids)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_TRACKED_DISMISSALS)
+  const store: RemovedStore = {
+    version: REMOVED_STORE_VERSION,
+    ids: Object.fromEntries(trimmed),
+  }
+  writeStorage(
+    removedStorageKey(storageId),
+    JSON.stringify({ ...store, savedAt: Date.now() })
+  )
+}
 
 function parseDismissed(raw: string | null): DismissedEntry[] | null {
   if (!raw) return null
@@ -167,9 +230,19 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
   const sessionRaw = readRaw("session", key)
   const local = parseDismissed(localRaw)
   const session = parseDismissed(sessionRaw)
-  if (local === null) return session
-  if (session === null) return local
-  return storedAt(sessionRaw) > storedAt(localRaw) ? session : local
+  const entries =
+    local === null
+      ? session
+      : session === null
+        ? local
+        : storedAt(sessionRaw) > storedAt(localRaw)
+          ? session
+          : local
+  if (entries === null) return null
+  // A tombstone from an explicit "Fortschritt anzeigen" wins over a stale
+  // entry another quota-frozen copy never removed.
+  const removed = readRemoved(storageId)
+  return entries.filter((entry) => removed[entry.id] === undefined)
 }
 
 /**
@@ -256,12 +329,17 @@ export function writeDismissed(
   // Merge first, then protect only ids that are actually new: reserving a
   // slot for an id that replaces/skips an existing entry would evict an
   // unrelated dismissal for nothing.
-  const existing = mergeDismissedCopies(readDismissedCopies(storageId))
+  const removed = readRemoved(storageId)
+  const existing = mergeDismissedCopies(readDismissedCopies(storageId)).filter(
+    (entry) => removed[entry.id] === undefined
+  )
   const existingIds = new Set(existing.map((entry) => entry.id))
   const merged = new Map<string, DismissedEntry>()
   for (const entry of existing) merged.set(entry.id, entry)
   const newIds = new Set<string>()
   for (const entry of newlyDismissed) {
+    // An explicit re-dismissal clears the old removal tombstone.
+    delete removed[entry.id]
     const current = merged.get(entry.id)
     // A stale tab must not replace a newer completion epoch with an older one
     // (or with an un-completed `null`): the higher epoch is the newer run.
@@ -289,6 +367,7 @@ export function writeDismissed(
     dismissedStorageKey(storageId),
     JSON.stringify({ ...store, savedAt: Date.now() })
   )
+  writeRemoved(storageId, removed)
 }
 
 /**
@@ -310,6 +389,9 @@ export function removeDismissed(storageId: string, id: string) {
     dismissedStorageKey(storageId),
     JSON.stringify({ ...store, savedAt: Date.now() })
   )
+  // Remember the removal so a later unrelated union cannot resurrect the
+  // entry from a quota-frozen copy that never accepted this write.
+  writeRemoved(storageId, { ...readRemoved(storageId), [id]: Date.now() })
 }
 
 function markerFor(batch: ImportBatchRow): string {

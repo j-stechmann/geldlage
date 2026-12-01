@@ -120,6 +120,16 @@ function announceTerminalBatch(
   } else if (batch.status === "failed") {
     void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
+  // A terminal outcome replayed by the bootstrap after the page was closed
+  // has no live prior row to compare, but a previous completed marker for the
+  // same batch proves this is a label/rule re-run, not a fresh import.
+  const previousMarker = ackStoreRef.current.batches[batch.id]
+  const rerun =
+    batch.status === "completed" &&
+    (recompleted ||
+      (previousMarker !== undefined &&
+        previousMarker.startsWith("completed:") &&
+        previousMarker !== `${batch.status}:${batch.updatedAt}`))
   if (isAcknowledged(ackStoreRef.current, batch)) return
   // An outcome older than a minute carries its age whether it came from the
   // bootstrap or a poll that resumed after the tab was backgrounded.
@@ -132,7 +142,7 @@ function announceTerminalBatch(
     // same toast must not be green when the missing summary says rows still
     // need a category.
     const notify = missingSummary ? toast.warning : toast.success
-    if (recompleted) {
+    if (rerun) {
       // Label deletion / rule apply re-runs the labeler; no rows were
       // imported, so the original import counts would be misleading.
       notify("Kategorisierung abgeschlossen", {
@@ -504,16 +514,12 @@ export function ActiveImportProvider({
     discoveredDismissed || discoveredUnavailable ? null : discoveredActiveId
 
   // A locally started batch whose query settled to 404 (vanished row) must
-  // not shadow the discovered batch with an empty pill. A first-fetch error
-  // only falls back to a *visible* discovered batch; without one, keep the
-  // loading pill (and its 1 Hz retry) instead of silently dropping a locally
-  // started import. A background refetch error keeps the last good row.
+  // not shadow the discovered batch with an empty pill. A first-fetch error is
+  // different: keep the user's just-started loading pill (and its 1 Hz retry)
+  // instead of silently handing the UI to another batch. A background refetch
+  // error keeps the last good row.
   const manualUnavailable =
-    manualQuery !== undefined &&
-    (manualQuery.data === null ||
-      (manualQuery.isError &&
-        manualQuery.data === undefined &&
-        visibleDiscoveredId !== null))
+    manualQuery !== undefined && manualQuery.data === null
   const visibleManualId =
     manualDismissed || manualUnavailable ? null : manualBatchId
 
