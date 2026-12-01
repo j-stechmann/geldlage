@@ -111,7 +111,15 @@ One row per CSV upload; drives the progress UI.
 | `labels_total / labels_done / labels_failed`                 | INTEGER        | recorded counters — **read paths use live COUNT queries instead** ([ADR-0019](adr/adr-0019-live-batch-counters.md))           |
 | `created_at / updated_at / completed_at`                     | TEXT           |                                                                                                                               |
 
-Index: `import_batches_status_idx` on `status`.
+Indexes: `import_batches_status_idx` on `status` (startup recovery scans
+non-user-scoped active statuses) plus
+`import_batches_user_created_id_idx` on `(user_id, created_at, id)` and
+`import_batches_user_updated_id_idx` on `(user_id, updated_at, id)` for the
+ordered user-scoped reads: the page-load bootstrap
+(`GET /api/imports/current`: newest active batch, recent terminal outcomes) and
+the 5 s import history. The id column makes the newest-first tie-break
+sort-free; a `status` prefix would force a temp B-tree because the statuses
+are matched with `IN (…)`.
 
 ### `categories`
 

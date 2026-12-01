@@ -85,11 +85,12 @@ export function seedBookedTransaction(
 export async function authedRequest(
   url: string,
   userId: number,
-  init: { method?: string; body?: unknown; contentType?: string } = {}
+  init: { method?: string; body?: unknown; contentType?: string } = {},
+  subject: string = TEST_SUBJECT
 ): Promise<NextRequest> {
   const token = await createSessionToken({
     uid: userId,
-    sub: TEST_SUBJECT,
+    sub: subject,
     iss: TEST_ISSUER,
     name: "Test User",
     email: "user-1@example.com",

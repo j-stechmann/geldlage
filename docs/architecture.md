@@ -179,11 +179,18 @@ These hold everywhere in the codebase and are the backbone of the test suite:
 - `transactions` carries 7 indexes for the hot paths: dedupe uniqueness,
   account+booking date, booking date, label status (worker claim scan), batch
   id, category, payee ([lib/db/schema.ts](../lib/db/schema.ts)).
+- `import_batches` carries a `status` index for startup recovery plus
+  `(user_id, created_at, id)` / `(user_id, updated_at, id)` for the ordered
+  user-scoped reads — the page-load bootstrap and the 5 s history — so the
+  newest-first tie-break is sort-free
+  (`tests/import-indexes.test.ts` asserts the plans).
 - `GET /api/transactions` caps `pageSize` at 100; imports history is limited
   to the latest 50 batches.
 - Import progress counters are computed live per read
   (`COUNT(*) FILTER (WHERE …)`), avoiding stored-counter drift
-  ([ADR-0019](adr/adr-0019-live-batch-counters.md)).
+  ([ADR-0019](adr/adr-0019-live-batch-counters.md)); the page-load bootstrap
+  and the 50-row history decorate their whole window with one grouped query
+  instead of N+1 reads.
 - Prediction training is CPU-only and dependency-free: a Tweedie daily GLM
   plus a baseline bake-off. On the reference machine, 1,394 days of history
   train in roughly 0.1 s per scope; the scheduler yields between scopes so

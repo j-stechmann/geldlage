@@ -25,9 +25,8 @@ import {
 } from "@/lib/db/match"
 import { hasLabelableRows, pruneOrphanCategories } from "@/lib/labeller/service"
 import { notifyImportCommitted } from "@/lib/prediction/triggers"
-
-export type ImportStage =
-  "parsing" | "importing" | "labeling" | "completed" | "failed"
+import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/format"
+import { STUCK_IMPORT_STATUSES } from "@/lib/import/status"
 
 export interface StartImportResult {
   batchId: string
@@ -278,10 +277,10 @@ export function resetStuckBatches(): number {
     .update(importBatches)
     .set({
       status: "failed",
-      error: "interrupted by server restart",
+      error: IMPORT_ERROR_SERVER_RESTART,
       updatedAt: new Date().toISOString(),
     })
-    .where(inArray(importBatches.status, ["parsing", "importing"]))
+    .where(inArray(importBatches.status, [...STUCK_IMPORT_STATUSES]))
     .returning({ id: importBatches.id })
     .all()
   return result.length

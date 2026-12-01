@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest"
+import { createTestDb, migrateSchema, type Db } from "@/lib/db"
+import { seedUser } from "./helpers"
+
+function indexNames(db: Db): string[] {
+  return (
+    db.$client.pragma("index_list(import_batches)") as Array<{ name: string }>
+  ).map((index) => index.name)
+}
+
+function indexColumns(db: Db, name: string): string[] {
+  return (
+    db.$client.pragma(`index_info(${name})`) as Array<{ name: string }>
+  ).map((column) => column.name)
+}
+
+function queryPlan(db: Db, sql: string, ...params: unknown[]): string {
+  return (
+    db.$client.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{
+      detail: string
+    }>
+  )
+    .map((row) => row.detail)
+    .join("\n")
+}
+
+const ACTIVE_QUERY = `SELECT * FROM import_batches
+  WHERE user_id = ? AND status IN ('parsing', 'importing', 'labeling')
+  ORDER BY created_at DESC, id DESC LIMIT 1`
+const TERMINAL_QUERY = `SELECT * FROM import_batches
+  WHERE user_id = ? AND status IN ('completed', 'failed')
+    AND updated_at >= '2025-01-01T00:00:00.000Z'
+  ORDER BY updated_at DESC, id DESC LIMIT 10`
+const HISTORY_QUERY = `SELECT * FROM import_batches
+  WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50`
+
+describe("import batch indexes", () => {
+  it("creates the ordered user indexes and drops the superseded ones", () => {
+    const db = createTestDb()
+    try {
+      expect(indexColumns(db, "import_batches_user_created_id_idx")).toEqual([
+        "user_id",
+        "created_at",
+        "id",
+      ])
+      expect(indexColumns(db, "import_batches_user_updated_id_idx")).toEqual([
+        "user_id",
+        "updated_at",
+        "id",
+      ])
+
+      // A DB that ran an earlier build still carries a status-prefixed
+      // composite; migrateSchema must drop it instead of leaving write
+      // amplification behind (CREATE INDEX IF NOT EXISTS cannot change it).
+      db.$client.exec(
+        `CREATE INDEX import_batches_user_status_created_idx
+           ON import_batches (user_id, status, created_at)`
+      )
+      migrateSchema(db)
+
+      const names = indexNames(db)
+      expect(names).toContain("import_batches_user_created_id_idx")
+      expect(names).toContain("import_batches_user_updated_id_idx")
+      expect(names).not.toContain("import_batches_user_status_created_idx")
+      expect(names).not.toContain("import_batches_user_created_idx")
+    } finally {
+      db.$client.close()
+    }
+  })
+
+  it("serves the ordered bootstrap/history reads without a temp B-tree sort", () => {
+    const db = createTestDb()
+    try {
+      const userId = seedUser(db)
+      const insert = db.$client.prepare(
+        `INSERT INTO import_batches
+           (id, file_name, user_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      // Mostly terminal (the normal state); only a few active rows. This is
+      // the distribution where the status index is the better active scan.
+      const seed = db.$client.transaction(() => {
+        for (let i = 0; i < 1000; i++) {
+          const status =
+            i < 3 ? "labeling" : i % 2 === 0 ? "completed" : "failed"
+          const at = new Date(2026, 0, 1, 0, 0, i % 60).toISOString()
+          insert.run(
+            String(i).padStart(6, "0"),
+            `${i}.csv`,
+            userId,
+            status,
+            at,
+            at
+          )
+        }
+      })
+      seed()
+      db.$client.exec("ANALYZE")
+
+      // A handful of active rows may still be sorted (the status index finds
+      // them first); it must never be a full table scan.
+      const activePlan = queryPlan(db, ACTIVE_QUERY, userId)
+      expect(activePlan).toContain("USING INDEX")
+      expect(activePlan).not.toContain("SCAN import_batches")
+
+      // The terminal window and the history read are pure ordered index
+      // scans for one user; the `id` tie-break must not reintroduce a sort.
+      expect(queryPlan(db, TERMINAL_QUERY, userId)).not.toContain("TEMP B-TREE")
+      expect(queryPlan(db, HISTORY_QUERY, userId)).not.toContain("TEMP B-TREE")
+    } finally {
+      db.$client.close()
+    }
+  })
+})

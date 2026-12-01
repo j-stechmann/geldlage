@@ -1,0 +1,91 @@
+# ADR-0039: Import-progress restore, browser-scoped outcome acknowledgments
+
+_Status: accepted · Date: 2026-12-01_
+
+## Context
+
+The import pill lived only in the tab that uploaded the file. A reload, a new
+tab, or a server restart (which deliberately leaves `labeling` batches alive,
+[ADR-0011](adr-0011-startup-recovery.md)) lost all progress feedback; a
+completion/failure that landed while the page was away was silently dropped,
+and a stuck `labeling` batch stayed invisible until the user found the imports
+history. The client already polls `GET /api/imports/[id]` at 1 Hz while a
+batch is non-terminal ([ADR-0010](adr-0010-single-flight-import.md)), so the
+problem is discovery, not progress transport.
+
+## Decision
+
+1. **One page-load bootstrap endpoint.** `GET /api/imports/current` returns
+   the session identity's newest `parsing`/`importing`/`labeling` batch, plus
+   the newest 10 `completed`/`failed` outcomes from the last 24 hours (newest
+   first, deterministic `id` tie-break). Every row is decorated with live
+   label counters from **one** grouped read; the endpoint runs on every full
+   page load because the provider is mounted in the root layout. It returns no
+   cutoff for active batches: a stuck `labeling` batch must still restore.
+   The response shape lives in `lib/contracts/imports.ts` (ADR-0037 pattern).
+
+2. **Opaque per-identity storage namespace.** The response carries
+   `storageId`, a hash of the OIDC issuer + subject, not `users.id`. The
+   numeric key is `AUTOINCREMENT` and is recycled after a fresh-start DB wipe
+   (ADR-0032); browser storage must not be named by it. The namespace is used
+   for two per-browser stores:
+   - `geldlage.import.acknowledged.<storageId>` —
+     `{version: 1, batches: {batchId: "status:updatedAt"}}`. One marker per
+     batch (not a single slot) so acknowledging an older outcome cannot replay
+     a newer one. A re-pointed batch (label deletion/rule apply flips it back
+     to `labeling`) gets a newer marker and announces its next completion
+     again. Writes are read-merge-write, keeping the newer marker when two
+     tabs advanced the same batch. `localStorage`, with a `sessionStorage`
+     fallback when storage is unavailable.
+   - `geldlage.import.dismissed.<storageId>` — `{version: 1, entries}`.
+     An **active** dismissal stores the batch's `completedAt` epoch; the pill
+     stays hidden across reloads and stage transitions while that epoch is
+     unchanged, and a completion-then-re-point (new `completedAt`) shows the
+     new run. This avoids comparing a client wall clock with a server
+     timestamp. **Terminal** card dismissals are session-only: a terminal
+     batch is never restored as an active card, and a re-point must show the
+     new run. In-memory dismissals hide the batch for the rest of the tab
+     session in all cases.
+
+3. **Announcement policy.** A browser with an existing ack store announces
+   every unacknowledged outcome in the window, oldest first. A first visit
+   (no store yet) silently acknowledges the history and surfaces only the
+   newest outcome when it is a failure, so a new device does not replay stale
+   success toasts. A freshly loaded page writes an empty store so the next
+   completion is not mistaken for a first visit.
+
+4. **Observation, not just display.** Every locally started batch stays
+   observed for the tab session, and the discovered batch is observed
+   independently. Dismissing the pill does not stop its 1 Hz poll, so a
+   completion/failure still toasts after dismissal or after a newer local
+   import replaced it. A terminal card for a discovered batch that finishes
+   while a local batch currently owns the pill is suppressed; if no local
+   batch owns the pill, the terminal summary stays until dismissed.
+
+## Alternatives considered
+
+- **Server-side ack/dismiss tables** — adds write traffic and user state for
+  a purely presentational concern; a browser-local store is enough and keeps
+  the endpoint read-only.
+- **`sessionStorage` only** — loses dedupe across tabs and reloads in a new
+  tab; used only as the availability fallback.
+- **Single ack slot** — an older batch acknowledged later would clobber a
+  newer marker and replay its toast.
+- **Dismissal time vs. server `updatedAt`** — mixes clocks and conflates a
+  stage transition with a new run; the `completedAt` epoch is the run
+  identity that label re-pointing already changes.
+- **Age cutoff for active batches** — would hide exactly the stuck `labeling`
+  batch this feature exists to restore. The cost is bounded to one 1 Hz
+  request per visible tab while the batch is active.
+
+## Consequences
+
+- Positive: progress and missed outcomes survive reloads/new tabs; a stuck
+  labeling batch is visible; no server-side per-user UI state; the bootstrap
+  adds one grouped counter query and one bounded ordered read per page load.
+- Negative: acknowledgments/dismissals are per browser, not synced across
+  devices; storage unavailability degrades to per-tab dedupe; a stuck batch
+  keeps polling at 1 Hz while a tab is visible until it drains or the tab
+  closes; only the newest active batch is shown when several coexist (an
+  older labeling run's in-session completion is announced on the next full
+  load if still inside the outcome window).

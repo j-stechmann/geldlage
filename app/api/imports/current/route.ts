@@ -2,18 +2,21 @@ import { NextRequest, NextResponse } from "next/server"
 import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { getDb } from "@/lib/db"
 import { importBatches } from "@/lib/db/schema"
-import { withLabelCounters } from "@/lib/import/counters"
+import { withLabelCountersMany } from "@/lib/import/counters"
 import {
   ACTIVE_IMPORT_STATUSES,
   TERMINAL_IMPORT_STATUSES,
 } from "@/lib/import/status"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
+import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
+import {
+  IMPORT_RECENT_OUTCOME_LIMIT,
+  type ImportBootstrapResponse,
+} from "@/lib/contracts/imports"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-/** How many recent terminal outcomes a page load may replay. */
-const RECENT_TERMINAL_LIMIT = 10
 /** Ignore stale terminal outcomes; they belong in the history, not a toast. */
 const RECENT_TERMINAL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -23,8 +26,8 @@ const RECENT_TERMINAL_MAX_AGE_MS = 24 * 60 * 60 * 1000
  * newest terminal outcomes (so failures and completions that landed while
  * the page was away are not silent). The client filters out the outcomes it
  * has already acknowledged. Both reads are scoped to the session user and
- * live-counter decorated, so every returned batch obeys the same
- * done + failed + pending = total invariant.
+ * live-counter decorated in one grouped read, so every returned batch obeys
+ * the same done + failed + pending = total invariant.
  */
 export async function GET(request: NextRequest) {
   const session = await requireSession(request)
@@ -33,7 +36,8 @@ export async function GET(request: NextRequest) {
 
   // Old and new active batches can coexist (a newer import finishes while an
   // older labeling run continues), so select the newest active independently
-  // of the terminal window below.
+  // of the terminal window below. `id` breaks same-millisecond ties so the
+  // restored pill cannot flip between two newly created batches.
   const active =
     db
       .select()
@@ -44,17 +48,20 @@ export async function GET(request: NextRequest) {
           inArray(importBatches.status, [...ACTIVE_IMPORT_STATUSES])
         )
       )
-      .orderBy(desc(importBatches.createdAt))
+      .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
       .limit(1)
       .get() ?? null
 
-  // `updatedAt` is when the outcome became final (nothing bumps a terminal
-  // row afterwards), so this window is the most recent outcomes, newest first.
+  // `updatedAt` is when the outcome became final; a terminal row only leaves
+  // this set by being flipped back to `labeling` (and updated in the same
+  // statement), so this window is the most recent outcomes, newest first.
   // Older outcomes are history, not "landed while the page was away" news.
+  // `id` breaks timestamp ties deterministically so the LIMIT window cannot
+  // reorder between requests (two batches completed in the same millisecond).
   const terminalCutoff = new Date(
     Date.now() - RECENT_TERMINAL_MAX_AGE_MS
   ).toISOString()
-  const terminals = db
+  const recentOutcomes = db
     .select()
     .from(importBatches)
     .where(
@@ -64,13 +71,20 @@ export async function GET(request: NextRequest) {
         gte(importBatches.updatedAt, terminalCutoff)
       )
     )
-    .orderBy(desc(importBatches.updatedAt))
-    .limit(RECENT_TERMINAL_LIMIT)
+    .orderBy(desc(importBatches.updatedAt), desc(importBatches.id))
+    .limit(IMPORT_RECENT_OUTCOME_LIMIT)
     .all()
 
-  return NextResponse.json({
-    userId: session.uid,
-    active: active ? withLabelCounters(active) : null,
-    terminals: terminals.map(withLabelCounters),
-  })
+  // One grouped counter read for the whole window (the route is the global
+  // page-load bootstrap, so N+1 scans here would run on every route).
+  const decorated = withLabelCountersMany(
+    active ? [active, ...recentOutcomes] : recentOutcomes
+  )
+
+  const payload: ImportBootstrapResponse = {
+    storageId: importStorageNamespace(session),
+    active: active ? decorated[0] : null,
+    recentOutcomes: active ? decorated.slice(1) : decorated,
+  }
+  return NextResponse.json(payload)
 }

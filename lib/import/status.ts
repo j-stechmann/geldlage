@@ -1,19 +1,40 @@
-export type ImportStatus =
-  "parsing" | "importing" | "labeling" | "completed" | "failed"
-
-export const ACTIVE_IMPORT_STATUSES: readonly ImportStatus[] = [
+/** Canonical import status vocabulary (single source for every union). */
+export const IMPORT_STATUSES = [
   "parsing",
   "importing",
   "labeling",
-]
-
-export const TERMINAL_IMPORT_STATUSES: readonly ImportStatus[] = [
   "completed",
   "failed",
-]
+] as const
 
+export type ImportStatus = (typeof IMPORT_STATUSES)[number]
+
+export const ACTIVE_IMPORT_STATUSES = [
+  "parsing",
+  "importing",
+  "labeling",
+] as const satisfies readonly ImportStatus[]
+
+export const TERMINAL_IMPORT_STATUSES = [
+  "completed",
+  "failed",
+] as const satisfies readonly ImportStatus[]
+
+/**
+ * Startup recovery only touches the in-flight import job stages; `labeling`
+ * is deliberately excluded so the worker can resume it (ADR-0011).
+ */
+export const STUCK_IMPORT_STATUSES = [
+  "parsing",
+  "importing",
+] as const satisfies readonly ImportStatus[]
+
+/**
+ * Narrows untrusted API/DB status text. The schema has no CHECK constraint,
+ * so this accepts `string` rather than only the known union.
+ */
 export function isTerminalImportStatus(
-  status: ImportStatus
+  status: string
 ): status is "completed" | "failed" {
   return status === "completed" || status === "failed"
 }
@@ -34,4 +55,24 @@ export const IMPORT_HISTORY_STATUS_LABELS: Record<ImportStatus, string> = {
   labeling: "Kategorisierung",
   completed: "Abgeschlossen",
   failed: "Fehlgeschlagen",
+}
+
+/**
+ * Status labels for API payloads, which are not runtime-validated: a value
+ * this build does not know (older/newer server, hand-edited DB) must render
+ * as itself instead of an empty badge.
+ */
+function lookupLabel(
+  labels: Record<ImportStatus, string>,
+  status: string
+): string {
+  return (labels as Record<string, string | undefined>)[status] ?? status
+}
+
+export function importStageLabel(status: string): string {
+  return lookupLabel(IMPORT_STAGE_LABELS, status)
+}
+
+export function importHistoryStatusLabel(status: string): string {
+  return lookupLabel(IMPORT_HISTORY_STATUS_LABELS, status)
 }

@@ -5,11 +5,8 @@ import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useActiveImport } from "@/components/active-import-provider"
-import { duplicateLabel } from "@/lib/import/format"
-import {
-  IMPORT_STAGE_LABELS,
-  isTerminalImportStatus,
-} from "@/lib/import/status"
+import { duplicateLabel, importErrorText } from "@/lib/import/format"
+import { importStageLabel, isTerminalImportStatus } from "@/lib/import/status"
 
 export function ImportProgressPill() {
   const { batch, clearActive } = useActiveImport()
@@ -49,7 +46,7 @@ export function ImportProgressPill() {
                   : "default"
             }
           >
-            {IMPORT_STAGE_LABELS[batch.status]}
+            {importStageLabel(batch.status)}
           </Badge>
           <Button
             variant="ghost"
@@ -105,7 +102,9 @@ export function ImportProgressPill() {
               : ""}
         </p>
       ) : (
-        <p className="text-xs text-destructive">{batch.error}</p>
+        <p className="text-xs text-destructive">
+          {importErrorText(batch.error)}
+        </p>
       )}
     </div>
   )

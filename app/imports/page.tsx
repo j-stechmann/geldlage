@@ -17,27 +17,12 @@ import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
-import { duplicateLabel } from "@/lib/import/format"
+import { duplicateLabel, importErrorText } from "@/lib/import/format"
 import {
-  IMPORT_HISTORY_STATUS_LABELS,
+  importHistoryStatusLabel,
   isTerminalImportStatus,
-  type ImportStatus,
 } from "@/lib/import/status"
-
-interface BatchRow {
-  id: string
-  fileName: string
-  status: ImportStatus
-  error: string | null
-  rowsTotal: number
-  rowsImported: number
-  rowsDuplicate: number
-  rowsUpdated: number
-  labelsTotal: number
-  labelsDone: number
-  labelsFailed: number
-  createdAt: string
-}
+import type { ImportHistoryResponse } from "@/lib/contracts/imports"
 
 function ImportDropzone() {
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -211,7 +196,7 @@ function ActiveImportCard() {
                   : "default"
             }
           >
-            {IMPORT_HISTORY_STATUS_LABELS[batch.status]}
+            {importHistoryStatusLabel(batch.status)}
           </Badge>
         </div>
         <CardDescription>
@@ -244,8 +229,10 @@ function ActiveImportCard() {
             </div>
           </>
         )}
-        {batch.status === "failed" && batch.error && (
-          <p className="text-sm text-destructive">{batch.error}</p>
+        {batch.status === "failed" && (
+          <p className="text-sm text-destructive">
+            {importErrorText(batch.error)}
+          </p>
         )}
       </CardContent>
     </Card>
@@ -253,7 +240,7 @@ function ActiveImportCard() {
 }
 
 function HistoryTable() {
-  const { data, isLoading } = useQuery<{ batches: BatchRow[] }>({
+  const { data, isLoading } = useQuery<ImportHistoryResponse>({
     queryKey: ["imports"],
     queryFn: async () => {
       const res = await apiFetch("/api/imports/history")
@@ -305,7 +292,7 @@ function HistoryTable() {
                         : "default"
                   }
                 >
-                  {IMPORT_HISTORY_STATUS_LABELS[b.status]}
+                  {importHistoryStatusLabel(b.status)}
                 </Badge>
               </div>
             ))}

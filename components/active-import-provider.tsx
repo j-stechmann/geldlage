@@ -6,30 +6,14 @@ import type { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { apiFetch } from "@/lib/api-fetch"
 import { duplicateLabel, importErrorText } from "@/lib/import/format"
-import { isTerminalImportStatus, type ImportStatus } from "@/lib/import/status"
+import { isTerminalImportStatus } from "@/lib/import/status"
+import {
+  IMPORT_RECENT_OUTCOME_LIMIT,
+  type ImportBatchState,
+  type ImportBootstrapResponse,
+} from "@/lib/contracts/imports"
 
-export interface ImportBatchState {
-  id: string
-  fileName: string
-  status: ImportStatus
-  error: string | null
-  rowsTotal: number
-  rowsImported: number
-  rowsDuplicate: number
-  rowsUpdated: number
-  labelsTotal: number
-  labelsDone: number
-  labelsFailed: number
-  createdAt: string
-  updatedAt: string
-}
-
-interface CurrentImportResponse {
-  userId: number
-  active: ImportBatchState | null
-  /** Newest terminal outcomes, newest first (bounded by the server window). */
-  terminals: ImportBatchState[]
-}
+export type { ImportBatchState }
 
 interface ActiveImportContextValue {
   activeBatchId: string | null
@@ -50,7 +34,8 @@ export function useActiveImport() {
 }
 
 /**
- * Terminal outcomes this browser has already announced, scoped per user.
+ * Terminal outcomes this browser has already announced, scoped per stable
+ * browser-storage namespace (OIDC issuer+subject, not a recyclable DB id).
  * Keyed by batch id rather than a single slot: discovery replays the
  * unacknowledged outcomes in the server window, and acknowledging an older
  * batch later must not overwrite a newer batch's marker (which would replay
@@ -60,25 +45,32 @@ export function useActiveImport() {
  */
 const ACK_KEY_PREFIX = "geldlage.import.acknowledged"
 const DISMISSED_KEY_PREFIX = "geldlage.import.dismissed"
-const MAX_TRACKED_BATCHES = 25
+/** Keep comfortably above the server's replayed outcome window. */
+const MAX_TRACKED_BATCHES = Math.max(25, IMPORT_RECENT_OUTCOME_LIMIT * 2)
 const MAX_TRACKED_DISMISSALS = 50
+const MAX_OBSERVED_BATCHES = 25
 
 interface AckStore {
+  /** Schema version; unknown versions are treated as "no store" (first visit). */
+  version: number
   batches: Record<string, string>
 }
 
+const ACK_STORE_VERSION = 1
+
 function emptyAckStore(): AckStore {
-  return { batches: {} }
+  return { version: ACK_STORE_VERSION, batches: {} }
 }
 
-function ackStorageKey(userId: number): string {
-  return `${ACK_KEY_PREFIX}.${userId}`
+function ackStorageKey(storageId: string): string {
+  return `${ACK_KEY_PREFIX}.${storageId}`
 }
 
 /**
  * `localStorage` is shared across tabs and survives reloads; when it is
- * unavailable (private mode / quota), fall back to per-tab `sessionStorage`
- * so a reload in the same tab does not replay the same outcome.
+ * unavailable (private mode / blocked), fall back to per-tab
+ * `sessionStorage` so a reload in the same tab does not replay the same
+ * outcome.
  */
 function readStorage(key: string): string | null {
   try {
@@ -99,13 +91,9 @@ function writeStorage(key: string, value: string) {
     localStorage.setItem(key, value)
     return
   } catch {
-    // Drop the stale localStorage copy (typically a quota failure) so the
-    // next read prefers the sessionStorage fallback written below.
-    try {
-      localStorage.removeItem(key)
-    } catch {
-      // Storage is fully unavailable; sessionStorage may still work.
-    }
+    // Keep the last good localStorage copy: a quota failure must not erase
+    // earlier acknowledgments/dismissals (the newest write is best-effort and
+    // may replay once; deleting the whole store would replay all of them).
   }
   try {
     sessionStorage.setItem(key, value)
@@ -114,36 +102,61 @@ function writeStorage(key: string, value: string) {
   }
 }
 
-function dismissedStorageKey(userId: number): string {
-  return `${DISMISSED_KEY_PREFIX}.${userId}`
+function dismissedStorageKey(storageId: string): string {
+  return `${DISMISSED_KEY_PREFIX}.${storageId}`
 }
 
 interface DismissedEntry {
   id: string
-  /** When the dismissal was written; `null` for legacy id-only entries. */
-  at: string | null
+  /**
+   * The batch's `completedAt` when it was dismissed while active. `null`
+   * covers a first run that has never completed. Comparing this epoch — not a
+   * wall clock — keeps a dismissal stable across stage transitions and clocks,
+   * while a completion-then-re-point (new `completedAt`) shows the new run.
+   */
+  completedAt: string | null
 }
+
+interface DismissedStore {
+  version: number
+  entries: DismissedEntry[]
+}
+
+const DISMISSED_STORE_VERSION = 1
 
 function parseDismissed(raw: string | null): DismissedEntry[] | null {
   if (!raw) return null
   try {
     const value = JSON.parse(raw) as unknown
-    if (!Array.isArray(value)) return null
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null
+    const store = value as { version?: unknown; entries?: unknown }
+    if (
+      store.version !== DISMISSED_STORE_VERSION ||
+      !Array.isArray(store.entries)
+    ) {
+      return null
+    }
     const entries: DismissedEntry[] = []
-    for (const item of value) {
-      if (typeof item === "string") {
-        entries.push({ id: item, at: null })
-      } else if (
-        item &&
-        typeof item === "object" &&
-        typeof (item as { id?: unknown }).id === "string"
+    for (const item of store.entries) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof (item as { id?: unknown }).id !== "string"
       ) {
-        const at = (item as { at?: unknown }).at
-        entries.push({
-          id: (item as { id: string }).id,
-          at: typeof at === "string" ? at : null,
-        })
+        continue
       }
+      const completedAt = (item as { completedAt?: unknown }).completedAt
+      if (
+        completedAt !== undefined &&
+        completedAt !== null &&
+        typeof completedAt !== "string"
+      ) {
+        continue
+      }
+      entries.push({
+        id: (item as { id: string }).id,
+        completedAt: completedAt ?? null,
+      })
     }
     return entries
   } catch {
@@ -151,40 +164,35 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
   }
 }
 
-function readDismissed(userId: number): DismissedEntry[] | null {
-  return parseDismissed(readStorage(dismissedStorageKey(userId)))
+function readDismissed(storageId: string): DismissedEntry[] | null {
+  return parseDismissed(readStorage(dismissedStorageKey(storageId)))
 }
 
 function isDismissedByEntry(
   entries: DismissedEntry[],
-  batchId: string,
-  updatedAt: string
+  batch: ImportBatchState
 ): boolean {
-  const entry = entries.find((candidate) => candidate.id === batchId)
+  const entry = entries.find((candidate) => candidate.id === batch.id)
   if (!entry) return false
-  // Legacy id-only entries and entries written before the batch last changed
-  // stay hidden; a re-pointed/completed batch gets a newer updatedAt and
-  // becomes visible again.
-  return entry.at === null || updatedAt <= entry.at
+  return entry.completedAt === (batch.completedAt ?? null)
 }
 
-function writeDismissed(userId: number, newlyDismissed: Iterable<string>) {
+function writeDismissed(storageId: string, newlyDismissed: DismissedEntry[]) {
   const merged = new Map<string, DismissedEntry>()
-  for (const entry of readDismissed(userId) ?? []) {
+  for (const entry of readDismissed(storageId) ?? []) {
     merged.set(entry.id, entry)
   }
-  const at = new Date().toISOString()
-  for (const id of newlyDismissed) {
-    // Re-insert so trim keeps the most recently dismissed ids. Only ids
-    // dismissed by this call get a fresh `at`; older entries keep theirs so
-    // dismissing another batch cannot hide a newer run of an earlier one.
-    merged.delete(id)
-    merged.set(id, { id, at })
+  for (const entry of newlyDismissed) {
+    // Re-insert so trim keeps the most recently dismissed ids; existing
+    // entries for other batches keep their own completion epoch.
+    merged.delete(entry.id)
+    merged.set(entry.id, entry)
   }
-  writeStorage(
-    dismissedStorageKey(userId),
-    JSON.stringify([...merged.values()].slice(-MAX_TRACKED_DISMISSALS))
-  )
+  const store: DismissedStore = {
+    version: DISMISSED_STORE_VERSION,
+    entries: [...merged.values()].slice(-MAX_TRACKED_DISMISSALS),
+  }
+  writeStorage(dismissedStorageKey(storageId), JSON.stringify(store))
 }
 
 function markerFor(batch: ImportBatchState): string {
@@ -198,12 +206,14 @@ function isAcknowledged(store: AckStore, batch: ImportBatchState): boolean {
 /** Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES. */
 function trimBatches(batches: Record<string, string>): AckStore {
   const ids = Object.keys(batches)
-  if (ids.length <= MAX_TRACKED_BATCHES) return { batches }
+  if (ids.length <= MAX_TRACKED_BATCHES) {
+    return { version: ACK_STORE_VERSION, batches }
+  }
   const kept: Record<string, string> = {}
   for (const id of ids.slice(ids.length - MAX_TRACKED_BATCHES)) {
     kept[id] = batches[id]
   }
-  return { batches: kept }
+  return { version: ACK_STORE_VERSION, batches: kept }
 }
 
 /** Timestamp part of a `${status}:${updatedAt}` marker. */
@@ -239,56 +249,69 @@ function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
       batches[id] = marker
     }
   }
-  return { batches }
+  return { version: ACK_STORE_VERSION, batches }
 }
 
 function parseAckStore(raw: string | null): AckStore | null {
   if (!raw) return null
   try {
-    const value = JSON.parse(raw) as { batches?: unknown } | null
-    if (!value || typeof value !== "object") return null
+    const value = JSON.parse(raw) as {
+      version?: unknown
+      batches?: unknown
+    } | null
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null
+    // Missing version = the legacy unversioned shape from this branch's
+    // earlier builds; an unknown future version is treated as no store (a
+    // downgrade may reset it) rather than parsed as if it matched.
+    if (value.version !== undefined && value.version !== ACK_STORE_VERSION) {
+      return null
+    }
     const batches: Record<string, string> = {}
-    if (value.batches && typeof value.batches === "object") {
+    if (
+      value.batches &&
+      typeof value.batches === "object" &&
+      !Array.isArray(value.batches)
+    ) {
       for (const [id, marker] of Object.entries(value.batches)) {
         if (typeof marker === "string") batches[id] = marker
       }
     }
     // Unknown fields are ignored; the presence of a parsed store is enough.
-    return { batches }
+    return { version: ACK_STORE_VERSION, batches }
   } catch {
     return null
   }
 }
 
-/** `null` means this browser has no persisted store for the user yet. */
-function readAckStore(userId: number): AckStore | null {
-  return parseAckStore(readStorage(ackStorageKey(userId)))
+/** `null` means this browser has no persisted store for the identity yet. */
+function readAckStore(storageId: string): AckStore | null {
+  return parseAckStore(readStorage(ackStorageKey(storageId)))
 }
 
 /**
  * Read-merge-write: another tab may have acknowledged a batch since this
  * tab's last read, and overwriting would make it replay on the next load.
  */
-function writeAckStore(userId: number, store: AckStore) {
-  const stored = parseAckStore(readStorage(ackStorageKey(userId)))
+function writeAckStore(storageId: string, store: AckStore) {
+  const stored = parseAckStore(readStorage(ackStorageKey(storageId)))
   const merged = trimBatches(
     (stored ? mergeAckStores(stored, store) : store).batches
   )
-  writeStorage(ackStorageKey(userId), JSON.stringify(merged))
+  writeStorage(ackStorageKey(storageId), JSON.stringify(merged))
 }
 
 function announceTerminalBatch(
   batch: ImportBatchState,
   queryClient: QueryClient,
   ackStoreRef: { current: AckStore },
-  userId: number | null
+  storageId: string | null
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
   // also surface the same transition in either order; the first one announces
   // it, the rest stay quiet.
-  if (userId !== null) {
-    const stored = readAckStore(userId)
+  if (storageId !== null) {
+    const stored = readAckStore(storageId)
     if (stored) {
       ackStoreRef.current = mergeAckStores(ackStoreRef.current, stored)
     }
@@ -316,7 +339,7 @@ function announceTerminalBatch(
   }
   const next = withAcknowledged(ackStoreRef.current, batch)
   ackStoreRef.current = next
-  if (userId !== null) writeAckStore(userId, next)
+  if (storageId !== null) writeAckStore(storageId, next)
 }
 
 function importBatchQuery(
@@ -329,10 +352,16 @@ function importBatchQuery(
     placeholderData: () => placeholder,
     queryFn: async () => {
       const res = await apiFetch(`/api/imports/${batchId}`)
-      if (!res.ok) return null
+      // A vanished batch is terminal: stop the 1 Hz poll instead of hitting
+      // a permanent 404 forever. Transient errors throw and retry.
+      if (res.status === 404) return null
+      if (!res.ok) {
+        throw new Error(`imports/${batchId}: HTTP ${res.status}`)
+      }
       return (await res.json()) as ImportBatchState
     },
     refetchInterval: (query: { state: { data?: ImportBatchState | null } }) => {
+      if (query.state.data === null) return false
       const status = query.state.data?.status
       return status && isTerminalImportStatus(status) ? false : 1000
     },
@@ -359,31 +388,54 @@ export function ActiveImportProvider({
   const [dismissedBatchIds, setDismissedBatchIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
-  const dismissedIdsRef = React.useRef<ReadonlySet<string>>(new Set())
+  const dismissedRef = React.useRef<Set<string>>(new Set())
+  /** Active dismissals recorded before discovery resolved their namespace. */
+  const pendingDismissalsRef = React.useRef<DismissedEntry[]>([])
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
-  const userIdRef = React.useRef<number | null>(null)
+  const storageIdRef = React.useRef<string | null>(null)
 
-  const dismissBatches = React.useCallback((ids: Array<string | null>) => {
-    const next = new Set(dismissedIdsRef.current)
-    const added: string[] = []
-    for (const id of ids) {
-      if (id === null || next.has(id)) continue
-      next.add(id)
-      added.push(id)
-    }
-    if (added.length === 0) return
-    dismissedIdsRef.current = next
-    setDismissedBatchIds(next)
-    const userId = userIdRef.current
-    if (userId !== null) writeDismissed(userId, added)
-  }, [])
+  const dismissBatches = React.useCallback(
+    (items: Array<ImportBatchState | string | null>) => {
+      const added: DismissedEntry[] = []
+      let changed = false
+      for (const item of items) {
+        if (item === null) continue
+        const id = typeof item === "string" ? item : item.id
+        if (dismissedRef.current.has(id)) continue
+        dismissedRef.current.add(id)
+        changed = true
+        if (typeof item === "string") {
+          // Dismissed before its data arrived: a first run has no completion
+          // epoch yet, so hide it if it is still active after a reload.
+          added.push({ id, completedAt: null })
+        } else if (!isTerminalImportStatus(item.status)) {
+          added.push({ id, completedAt: item.completedAt ?? null })
+        }
+        // Terminal cards are session-only: a terminal batch is never restored
+        // as active, and a later re-point must show the new run.
+      }
+      if (!changed) return
+      setDismissedBatchIds(new Set(dismissedRef.current))
+      if (added.length === 0) return
+      const storageId = storageIdRef.current
+      if (storageId !== null) {
+        writeDismissed(storageId, added)
+      } else {
+        pendingDismissalsRef.current.push(...added)
+      }
+    },
+    []
+  )
 
   const {
     data: currentImport,
     isPending: currentImportPending,
     isError: currentImportError,
-  } = useQuery<CurrentImportResponse | null>({
+  } = useQuery<ImportBootstrapResponse | null>({
+    // Deliberately outside the `["import", batchId]` prefix: discovery is
+    // load-once (the effect below settles once), so an upload-flow
+    // invalidation of `["import"]` must not trigger a discarded refetch.
     queryKey: ["import-current"],
     queryFn: async () => {
       const res = await apiFetch("/api/imports/current")
@@ -393,7 +445,7 @@ export function ActiveImportProvider({
       if (!res.ok) {
         throw new Error(`imports/current: HTTP ${res.status}`)
       }
-      return (await res.json()) as CurrentImportResponse
+      return (await res.json()) as ImportBootstrapResponse
     },
     staleTime: Infinity,
     // A transient blip at page load must not silently disable restore for the
@@ -402,12 +454,13 @@ export function ActiveImportProvider({
     retry: 2,
   })
 
-  const currentUserId = currentImport?.userId ?? null
+  const currentStorageId = currentImport?.storageId ?? null
   // Read the persisted ids during render so a dismissed batch is hidden on the
   // very first frame after discovery, not one effect/paint later.
   const persistedDismissals = React.useMemo(
-    () => (currentUserId === null ? [] : (readDismissed(currentUserId) ?? [])),
-    [currentUserId]
+    () =>
+      currentStorageId === null ? [] : (readDismissed(currentStorageId) ?? []),
+    [currentStorageId]
   )
 
   const discoveredActive = currentImport?.active ?? null
@@ -417,14 +470,8 @@ export function ActiveImportProvider({
   const discoveredDismissed =
     discoveredActive !== null &&
     (dismissedBatchIds.has(discoveredActive.id) ||
-      isDismissedByEntry(
-        persistedDismissals,
-        discoveredActive.id,
-        discoveredActive.updatedAt
-      ))
-  const visibleManualId = manualDismissed ? null : manualBatchId
+      isDismissedByEntry(persistedDismissals, discoveredActive))
   const visibleDiscoveredId = discoveredDismissed ? null : discoveredActiveId
-  const activeBatchId = visibleManualId ?? visibleDiscoveredId
 
   const discoveryHandled = React.useRef(false)
   React.useEffect(() => {
@@ -435,30 +482,33 @@ export function ActiveImportProvider({
     if (!currentImport) return
     discoveryHandled.current = true
 
-    const userId = currentImport.userId
-    userIdRef.current = userId
-    // Persist the session dismissals unconditionally so a dismissal that
-    // landed while this request was in flight (userId still unknown) is not
-    // lost. Persisted entries are read during render above.
-    writeDismissed(userId, dismissedIdsRef.current)
+    const storageId = currentImport.storageId
+    storageIdRef.current = storageId
+    // Persist active dismissals recorded while this request was in flight
+    // (storageId still unknown). They carry their original completion epoch,
+    // so stage transitions cannot prematurely resurface the batch.
+    if (pendingDismissalsRef.current.length > 0) {
+      writeDismissed(storageId, pendingDismissalsRef.current)
+      pendingDismissalsRef.current = []
+    }
 
     // Fold in acks recorded before discovery resolved (a locally started
     // import can finish first), and persist on every successful discovery so
     // those in-memory acks survive a reload.
-    const stored = readAckStore(userId)
+    const stored = readAckStore(storageId)
     const firstVisit = stored === null
     const store = mergeAckStores(stored ?? emptyAckStore(), ackStoreRef.current)
     ackStoreRef.current = store
     // Writing here (even when the window is empty) marks this browser as
     // initialized, so a completion that lands before the next load is replayed
     // then instead of being mistaken for a first visit.
-    writeAckStore(userId, store)
+    writeAckStore(storageId, store)
 
     // Announce every outcome the browser has not acknowledged, oldest first
     // so the newest toast ends up on top. This deliberately does not depend on
     // the newest batch: a failure that landed while a newer import was
     // running must still be surfaced.
-    const pending = [...currentImport.terminals]
+    const pending = [...currentImport.recentOutcomes]
       .filter((terminal) => !isAcknowledged(store, terminal))
       .sort(
         (a, b) =>
@@ -472,17 +522,17 @@ export function ActiveImportProvider({
       const latest = pending.at(-1)
       for (const terminal of pending) {
         if (terminal.id === latest?.id && terminal.status === "failed") {
-          announceTerminalBatch(terminal, queryClient, ackStoreRef, userId)
+          announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
         }
       }
-      writeAckStore(userId, ackStoreRef.current)
+      writeAckStore(storageId, ackStoreRef.current)
       return
     }
 
     for (const terminal of pending) {
-      announceTerminalBatch(terminal, queryClient, ackStoreRef, userId)
+      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 
@@ -512,6 +562,25 @@ export function ActiveImportProvider({
     })
     return map
   }, [observedIds, observedQueries])
+  const queryById = React.useMemo(() => {
+    const map = new Map<string, (typeof observedQueries)[number]>()
+    observedIds.forEach((batchId, index) => {
+      const query = observedQueries[index]
+      if (query) map.set(batchId, query)
+    })
+    return map
+  }, [observedIds, observedQueries])
+  // A locally started batch whose query settled to 404 (vanished row) must
+  // not shadow the discovered batch with an empty pill.
+  const manualQuery =
+    manualBatchId === null ? undefined : queryById.get(manualBatchId)
+  const manualUnavailable =
+    manualQuery !== undefined &&
+    (manualQuery.isError ||
+      (manualQuery.isSuccess && manualQuery.data === null))
+  const visibleManualId =
+    manualDismissed || manualUnavailable ? null : manualBatchId
+  const activeBatchId = visibleManualId ?? visibleDiscoveredId
   const batch =
     visibleManualId !== null
       ? (batchById.get(visibleManualId) ?? null)
@@ -533,28 +602,36 @@ export function ActiveImportProvider({
           observed,
           queryClient,
           ackStoreRef,
-          userIdRef.current
+          storageIdRef.current
         )
-        // A local batch is currently shown/known, so the discovered batch's
+        // A local batch currently owns the pill, so the discovered batch's
         // terminal card must not pop back after the local pill is dismissed.
-        // The toast above still fires.
+        // The toast above still fires. If the local batch was already
+        // dismissed, the discovered batch is the visible pill and its
+        // terminal summary stays visible until dismissed.
         if (
           observed.id === discoveredActiveId &&
-          manualBatchId !== null &&
-          manualBatchId !== observed.id
+          visibleManualId !== null &&
+          visibleManualId !== observed.id
         ) {
-          dismissBatches([observed.id])
+          dismissBatches([observed])
         }
       }
       prevStatuses.current[observed.id] = observed.status
+    }
+    // Drop statuses for ids no longer observed so the map cannot grow for the
+    // lifetime of the tab.
+    const observedSet = new Set(observedIds)
+    for (const id of Object.keys(prevStatuses.current)) {
+      if (!observedSet.has(id)) delete prevStatuses.current[id]
     }
   }, [
     batchById,
     discoveredActiveId,
     dismissBatches,
-    manualBatchId,
     observedIds,
     queryClient,
+    visibleManualId,
   ])
 
   const startPolling = React.useCallback((batchId: string) => {
@@ -563,30 +640,42 @@ export function ActiveImportProvider({
       if (prev.has(batchId)) return prev
       const next = new Set(prev)
       next.add(batchId)
+      // Keep the tab's observation set bounded; the newest ids are the ones
+      // the pill/history can still surface. Terminal ids stop polling on
+      // their own, but the query stays mounted while observed.
+      while (next.size > MAX_OBSERVED_BATCHES) {
+        const oldest = next.values().next().value
+        if (oldest === undefined) break
+        next.delete(oldest)
+      }
       return next
     })
   }, [])
 
   const clearActive = React.useCallback(() => {
     // Hide exactly the batch being dismissed. A tab-wide flag would also hide
-    // a different discovered import that is still running.
-    const toDismiss = [activeBatchId]
+    // a different discovered import that is still running. Pass the loaded
+    // row when available so an active dismissal records its completion epoch.
+    const toDismiss: Array<ImportBatchState | string | null> = [
+      batch ?? activeBatchId,
+    ]
     // If discovery already saw the discovered batch finish while a local batch
     // owned the pill, do not resurrect its terminal card. If it finishes later,
     // the terminal effect below dismisses it then.
-    if (manualBatchId !== null && discoveredActiveId !== null) {
+    if (visibleManualId !== null && discoveredActiveId !== null) {
       const discovered = batchById.get(discoveredActiveId)
       if (discovered && isTerminalImportStatus(discovered.status)) {
-        toDismiss.push(discoveredActiveId)
+        toDismiss.push(discovered)
       }
     }
     dismissBatches(toDismiss)
   }, [
     activeBatchId,
+    batch,
     batchById,
     discoveredActiveId,
     dismissBatches,
-    manualBatchId,
+    visibleManualId,
   ])
 
   const value = React.useMemo(

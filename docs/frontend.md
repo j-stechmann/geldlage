@@ -132,7 +132,7 @@ deliberately conservative; only a few things poll:
 | `["label-rules", labelId]`           | rules per label             | —                                                                                                    |
 | `["label-rules", ruleId, "matches"]` | rule match preview          | live: refetched by invalidation while the dialog is open                                             |
 | `["imports"]`                        | import history              | 5 s                                                                                                  |
-| `["import-current"]`                 | active + recent terminals   | once on full page load                                                                               |
+| `["import-current"]`                 | active + recent outcomes    | once on full page load                                                                               |
 | `["import", batchId]`                | active batch status         | **1 s, only while non-terminal**                                                                     |
 | `["llm-health"]`                     | LLM reachability            | 30 s                                                                                                 |
 | `["plans"]` / `["plans", params]`    | full list / paged plan list | —                                                                                                    |
@@ -377,37 +377,53 @@ account filter blanks the overlay until the differently scoped read lands.
 
 **Restoring after a reload**: on every full page load the provider asks
 `/api/imports/current` for the session user's newest active batch and up to ten
-terminal batches from the last 24 hours (older outcomes stay in the history).
-An active batch is shown immediately through the
-`["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
-freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
-until the worker drains it or the user dismisses it). On a browser that
-already has an acknowledgment store, every terminal outcome it has not
-acknowledged is announced once, oldest first, with the normal completion/
-failure toast — including an older failure that predates a newer running
-import. A first visit in a fresh browser instead silently acknowledges the
-history and only surfaces the newest outcome when it is a failure, so opening
-the app on a new device does not replay a stack of stale "Import
-abgeschlossen" toasts or an old failure that a later success superseded.
-Outcomes are recorded in `localStorage` under a per-user key
-(`geldlage.import.acknowledged.<userId>`) as `{batches}`, where `batches` maps
-each batch id to its status + `updatedAt`; writes are best-effort
-read-merge-write and keep the newer marker when two tabs advanced the same
-batch, so another tab's acknowledgments are not overwritten. If
-`localStorage` is unavailable, the same data falls back to `sessionStorage`,
-which at least survives reloads in that tab. Keeping one marker per batch
-(rather than a single slot) means acknowledging an older batch later cannot
-clobber a newer batch's marker and replay its toast. Dismissing the pill hides
-only that batch, not a different discovered import that is still running, and
-the dismissal is persisted per user (`geldlage.import.dismissed.<userId>`) as
-batch id + dismissal time, so a stuck restored batch can be hidden across
-reloads but a later run with a newer `updatedAt` shows again on the next load
-(the in-memory dismissal still hides it for the current tab session); its
-discovered poll continues underneath, so its eventual completion/failure
-toast still fires. Locally started batches stay observed for the rest of the
-tab session even after a newer local import replaces them, and a discovered
-batch that finishes while a local batch owns the pill is toasted without
-resurrecting its terminal card afterwards.
+completed/failed outcomes from the last 24 hours (older outcomes stay in the
+history). Only the newest active batch is restored when several coexist (a
+new upload may run while an older `labeling` batch drains); the older run's
+outcome still lands on a later full load while it is inside the window.
+An active batch is shown immediately through the `["import", id]`
+query placeholder and the 1 Hz poll resumes, so a reload or freshly opened tab
+re-shows the pill (a stuck `labeling` batch keeps doing so until the worker
+drains it or the pill is dismissed). On a browser that already has an
+acknowledgment store, every outcome it has not acknowledged is announced once,
+oldest first, with the normal completion/failure toast — including an older
+failure that predates a newer running import. A first visit in a fresh browser
+instead silently acknowledges the history and only surfaces the newest outcome
+when it is a failure, so opening the app on a new device does not replay a
+stack of stale "Import abgeschlossen" toasts or an old failure that a later
+success superseded.
+
+Outcomes are recorded in `localStorage` under a per-identity key
+(`geldlage.import.acknowledged.<storageId>`) as `{version: 1, batches}`, where
+`batches` maps each batch id to its status + `updatedAt`. `<storageId>` is an
+opaque hash of the OIDC issuer + subject returned by the bootstrap endpoint,
+not `users.id`: the numeric key is an `AUTOINCREMENT` value that can be
+recycled after a fresh-start DB wipe. Writes are best-effort read-merge-write
+and keep the newer marker when two tabs advanced the same batch, so another
+tab's acknowledgments are not overwritten. If `localStorage` is unavailable,
+the same data falls back to `sessionStorage`, which at least survives reloads
+in that tab. Keeping one marker per batch (rather than a single slot) means
+acknowledging an older batch later cannot clobber a newer batch's marker and
+replay its toast.
+
+Dismissing the pill hides only that batch, not a different discovered import
+that is still running. An active batch's dismissal is persisted per identity
+(`geldlage.import.dismissed.<storageId>`, `{version: 1, entries}`) as the batch
+id plus the batch's `completedAt` epoch, so it survives reloads and stage
+transitions (`parsing → importing → labeling` bumps `updatedAt`, not the
+epoch); a later re-pointed run has a newer `completedAt` and shows again.
+Dismissals of terminal cards are session-only: a terminal batch is never
+restored as an active card, and a later re-point must surface the new run. The
+in-memory dismissal hides the batch for the rest of the tab session either
+way. Dismissing does **not** stop observation — the discovered poll continues
+underneath (while the tab is visible) so the eventual completion/failure toast
+still fires; for a batch stuck in `labeling` that means one 1 Hz request until
+the worker drains it or the tab closes. Locally started batches stay observed
+for the rest of the tab session even after a newer local import replaces them.
+A discovered batch that finishes while a local batch currently owns the pill is
+toasted and its terminal card is suppressed; if the local pill was already
+dismissed, the discovered batch is the visible pill and its terminal summary
+stays until the user dismisses it.
 
 ## Header nav & session chip
 

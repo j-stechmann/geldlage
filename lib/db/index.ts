@@ -161,10 +161,10 @@ export function createSchemaSqlite(db: Db) {
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
   )
   db.run(
-    `CREATE INDEX IF NOT EXISTS import_batches_user_status_created_idx ON import_batches (user_id, status, created_at)`
+    `CREATE INDEX IF NOT EXISTS import_batches_user_created_id_idx ON import_batches (user_id, created_at, id)`
   )
   db.run(
-    `CREATE INDEX IF NOT EXISTS import_batches_user_status_updated_idx ON import_batches (user_id, status, updated_at)`
+    `CREATE INDEX IF NOT EXISTS import_batches_user_updated_id_idx ON import_batches (user_id, updated_at, id)`
   )
   db.run(`
     CREATE TABLE IF NOT EXISTS categories (
@@ -736,14 +736,18 @@ export function migrateSchema(db: Db) {
       completed_at TEXT
     )
   `)
+  // Superseded by the user+timestamp indexes: a status prefix cannot satisfy
+  // the ORDER BY across an IN list, and these never carried their own reads.
+  db.run(`DROP INDEX IF EXISTS import_batches_user_status_created_idx`)
+  db.run(`DROP INDEX IF EXISTS import_batches_user_status_updated_idx`)
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
   )
   db.run(
-    `CREATE INDEX IF NOT EXISTS import_batches_user_status_created_idx ON import_batches (user_id, status, created_at)`
+    `CREATE INDEX IF NOT EXISTS import_batches_user_created_id_idx ON import_batches (user_id, created_at, id)`
   )
   db.run(
-    `CREATE INDEX IF NOT EXISTS import_batches_user_status_updated_idx ON import_batches (user_id, status, updated_at)`
+    `CREATE INDEX IF NOT EXISTS import_batches_user_updated_id_idx ON import_batches (user_id, updated_at, id)`
   )
   db.run(`
     CREATE TABLE IF NOT EXISTS transactions (

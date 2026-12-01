@@ -24,7 +24,11 @@ runs as a fire-and-forget promise:
   label worker resumes them ([ADR-0011](adr-0011-startup-recovery.md)).
 - **Progress**: the client polls `GET /api/imports/[id]` at 1 Hz (only while
   non-terminal); counters are computed live from rows
-  ([ADR-0019](adr-0019-live-batch-counters.md)).
+  ([ADR-0019](adr-0019-live-batch-counters.md)). A full page load first
+  bootstraps the newest active batch and recent outcomes from
+  `GET /api/imports/current`, so a reload or new tab resumes the pill and
+  surfaces outcomes that landed while the page was away
+  ([ADR-0039](adr-0039-import-progress-restore.md)).
 
 ## Alternatives considered
 

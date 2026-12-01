@@ -3,7 +3,24 @@ import { NextRequest } from "next/server"
 import type { Db } from "@/lib/db"
 import { accounts, importBatches, transactions } from "@/lib/db/schema"
 import { GET as getCurrentImport } from "@/app/api/imports/current/route"
-import { authedRequest, seedUser, setupTestDb } from "./helpers"
+import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
+import {
+  authedRequest,
+  seedUser,
+  setupTestDb,
+  TEST_ISSUER,
+  TEST_SUBJECT,
+  TEST_SUBJECT_2,
+} from "./helpers"
+
+const storageIdA = importStorageNamespace({
+  iss: TEST_ISSUER,
+  sub: TEST_SUBJECT,
+})
+const storageIdB = importStorageNamespace({
+  iss: TEST_ISSUER,
+  sub: TEST_SUBJECT_2,
+})
 
 let db: Db
 let userA: number
@@ -76,15 +93,15 @@ describe("GET /api/imports/current", () => {
     expect(res.status).toBe(401)
   })
 
-  it("returns the session user id and empties when the user has no batches", async () => {
+  it("returns the session storage namespace and empties when the user has no batches", async () => {
     const res = await getCurrentImport(
       await authedRequest("http://test/api/imports/current", userA)
     )
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      userId: userA,
+      storageId: storageIdA,
       active: null,
-      terminals: [],
+      recentOutcomes: [],
     })
   })
 
@@ -103,15 +120,15 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
-    expect(body.userId).toBe(userA)
+    expect(body.storageId).toBe(storageIdA)
     expect(body.active.id).toBe("old-labeling")
     expect(body.active.labelsTotal).toBe(3)
     expect(body.active.labelsDone).toBe(1)
     expect(body.active.labelsFailed).toBe(1)
-    expect(body.terminals[0].id).toBe("new-failed")
-    expect(body.terminals[0].labelsTotal).toBe(2)
-    expect(body.terminals[0].labelsDone).toBe(1)
-    expect(body.terminals[0].labelsFailed).toBe(1)
+    expect(body.recentOutcomes[0].id).toBe("new-failed")
+    expect(body.recentOutcomes[0].labelsTotal).toBe(2)
+    expect(body.recentOutcomes[0].labelsDone).toBe(1)
+    expect(body.recentOutcomes[0].labelsFailed).toBe(1)
   })
 
   it("still reports older terminal outcomes when the newest batch is active", async () => {
@@ -124,7 +141,7 @@ describe("GET /api/imports/current", () => {
     const body = await res.json()
 
     expect(body.active.id).toBe("new-parsing")
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
       "old-failed",
     ])
   })
@@ -141,6 +158,34 @@ describe("GET /api/imports/current", () => {
     expect(body.active.id).toBe("newer-parsing")
   })
 
+  it("breaks creation-time ties deterministically for the active batch", async () => {
+    seedBatch(userA, "tie-a", "labeling", "2026-02-01T11:00:00.000Z")
+    seedBatch(userA, "tie-b", "parsing", "2026-02-01T11:00:00.000Z")
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    // Same millisecond: `id DESC` keeps the choice stable across requests.
+    expect(body.active.id).toBe("tie-b")
+  })
+
+  it("breaks terminal timestamp ties deterministically", async () => {
+    seedBatch(userA, "tie-a", "completed", "2026-02-01T10:00:00.000Z")
+    seedBatch(userA, "tie-b", "failed", "2026-02-01T10:00:00.000Z")
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
+      "tie-b",
+      "tie-a",
+    ])
+  })
+
   it("excludes active statuses from the terminal window", async () => {
     seedBatch(userA, "done", "completed", "2026-02-01T10:00:00.000Z")
     seedBatch(userA, "running", "importing", "2026-02-01T11:00:00.000Z")
@@ -151,7 +196,9 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual(["done"])
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
+      "done",
+    ])
   })
 
   it("orders terminal outcomes newest first", async () => {
@@ -164,7 +211,7 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
       "newest",
       "middle",
       "oldest",
@@ -172,17 +219,18 @@ describe("GET /api/imports/current", () => {
   })
 
   it("orders terminal outcomes by when they became final, not by creation", async () => {
-    // Created later but finished earlier: the completed row must come second.
-    seedBatch(
-      userA,
-      "created-later-finished-earlier",
-      "completed",
-      "2026-02-01T12:00:00.000Z",
-      "2026-02-01T09:00:00.000Z"
-    )
+    // The later-created batch finished first; ordering must follow updatedAt,
+    // while both rows stay realistic (createdAt <= updatedAt).
     seedBatch(
       userA,
       "created-earlier-finished-later",
+      "completed",
+      "2026-02-01T09:00:00.000Z",
+      "2026-02-01T12:00:00.000Z"
+    )
+    seedBatch(
+      userA,
+      "created-later-finished-earlier",
       "failed",
       "2026-02-01T10:00:00.000Z",
       "2026-02-01T11:00:00.000Z"
@@ -193,22 +241,38 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
       "created-earlier-finished-later",
       "created-later-finished-earlier",
     ])
   })
 
-  it("omits terminal outcomes older than the recency window", async () => {
-    seedBatch(userA, "stale", "completed", "2026-01-30T10:00:00.000Z")
-    seedBatch(userA, "recent", "failed", "2026-02-01T10:00:00.000Z")
+  it("filters outcomes by when they became final, not by creation time", async () => {
+    // Created recently but finished >24 h ago: excluded. Created long ago but
+    // finished inside the window: included. Only `updatedAt` matters.
+    seedBatch(
+      userA,
+      "recent-created-stale-outcome",
+      "completed",
+      "2026-02-01T12:00:00.000Z",
+      "2026-01-30T10:00:00.000Z"
+    )
+    seedBatch(
+      userA,
+      "old-created-recent-outcome",
+      "failed",
+      "2026-01-15T10:00:00.000Z",
+      "2026-02-01T10:00:00.000Z"
+    )
 
     const res = await getCurrentImport(
       await authedRequest("http://test/api/imports/current", userA)
     )
     const body = await res.json()
 
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual(["recent"])
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
+      "old-created-recent-outcome",
+    ])
   })
 
   it("limits the terminal window to the newest 10", async () => {
@@ -227,7 +291,7 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
-    const ids = body.terminals.map((b: { id: string }) => b.id)
+    const ids = body.recentOutcomes.map((b: { id: string }) => b.id)
     expect(ids).toHaveLength(10)
     expect(ids[0]).toBe("batch-11")
     expect(ids[9]).toBe("batch-02")
@@ -242,8 +306,27 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
+    expect(body.storageId).toBe(storageIdA)
     expect(body.active.id).toBe("a-labeling")
-    expect(body.terminals).toEqual([])
+    expect(body.recentOutcomes).toEqual([])
+
+    // A different identity gets a different browser-storage namespace even
+    // though both sessions are valid; the namespace is never the DB id.
+    const other = await getCurrentImport(
+      await authedRequest(
+        "http://test/api/imports/current",
+        userB,
+        {},
+        TEST_SUBJECT_2
+      )
+    )
+    const otherBody = await other.json()
+    expect(otherBody.storageId).toBe(storageIdB)
+    expect(otherBody.storageId).not.toBe(body.storageId)
+    expect(otherBody.active).toBeNull()
+    expect(otherBody.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
+      "b-failed",
+    ])
   })
 
   it("scopes the terminal read to the session user", async () => {
@@ -256,7 +339,7 @@ describe("GET /api/imports/current", () => {
     const body = await res.json()
 
     expect(body.active).toBeNull()
-    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual([
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
       "a-completed",
     ])
   })

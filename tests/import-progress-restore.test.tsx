@@ -11,9 +11,11 @@ import {
 import { ImportProgressPill } from "@/components/import-progress-pill"
 import { renderWithQuery, stubFetch, stubLocalStorage } from "./helpers-dom"
 
-const ACK_KEY_1 = "geldlage.import.acknowledged.1"
-const ACK_KEY_2 = "geldlage.import.acknowledged.2"
-const DISMISSED_KEY_1 = "geldlage.import.dismissed.1"
+const STORAGE_ID_1 = "storage-1"
+const STORAGE_ID_2 = "storage-2"
+const ACK_KEY_1 = `geldlage.import.acknowledged.${STORAGE_ID_1}`
+const ACK_KEY_2 = `geldlage.import.acknowledged.${STORAGE_ID_2}`
+const DISMISSED_KEY_1 = `geldlage.import.dismissed.${STORAGE_ID_1}`
 
 function batch(overrides: Partial<ImportBatchState> = {}): ImportBatchState {
   return {
@@ -30,6 +32,7 @@ function batch(overrides: Partial<ImportBatchState> = {}): ImportBatchState {
     labelsFailed: 0,
     createdAt: "2026-01-01T10:00:00.000Z",
     updatedAt: "2026-01-01T10:00:00.000Z",
+    completedAt: null,
     ...overrides,
   }
 }
@@ -39,6 +42,7 @@ function marker(b: ImportBatchState): string {
 }
 
 interface StoredAcks {
+  version: number
   batches: Record<string, string>
 }
 
@@ -48,7 +52,10 @@ function storedAcks(key = ACK_KEY_1): StoredAcks | null {
 }
 
 function seedAcks(key: string, overrides: Partial<StoredAcks> = {}) {
-  localStorage.setItem(key, JSON.stringify({ batches: {}, ...overrides }))
+  localStorage.setItem(
+    key,
+    JSON.stringify({ version: 1, batches: {}, ...overrides })
+  )
 }
 
 function memoryStorage() {
@@ -82,12 +89,17 @@ function throwingStorage(): Storage {
 
 function discovery(
   overrides: Partial<{
-    userId: number
+    storageId: string
     active: ImportBatchState | null
-    terminals: ImportBatchState[]
+    recentOutcomes: ImportBatchState[]
   }> = {}
 ) {
-  return { userId: 1, active: null, terminals: [], ...overrides }
+  return {
+    storageId: STORAGE_ID_1,
+    active: null,
+    recentOutcomes: [],
+    ...overrides,
+  }
 }
 
 function renderProvider() {
@@ -122,6 +134,64 @@ describe("import progress discovery", () => {
     expect(
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Import-Fortschritt ausblenden" })
+    ).toBeInTheDocument()
+  })
+
+  it("uses the singular duplicate count in the completion toast", async () => {
+    const success = vi.spyOn(toast, "success")
+    seedAcks(ACK_KEY_1)
+    const completed = batch({ status: "completed", rowsDuplicate: 1 })
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [completed] }),
+      },
+    ])
+
+    renderProvider()
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    expect(success.mock.calls[0]?.[1]?.description).toBe(
+      "10 neu, 1 Duplikat (umsatz.csv)"
+    )
+  })
+
+  it("shows the localized persisted error on the failed pill", async () => {
+    const failed = batch({
+      id: "batch-1",
+      status: "failed",
+      error: "interrupted by server restart",
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("batch-1") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/batch-1", json: failed },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    expect(
+      await screen.findByText("Vom Serverneustart unterbrochen")
+    ).toBeInTheDocument()
   })
 
   it("shows nothing when no batch is active", async () => {
@@ -144,6 +214,26 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("treats a corrupt acknowledgment store as a first visit", async () => {
+    const success = vi.spyOn(toast, "success")
+    localStorage.setItem(ACK_KEY_1, "[]")
+    const completed = batch({ status: "completed" })
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [completed] }),
+      },
+    ])
+
+    renderProvider()
+
+    await waitFor(() =>
+      expect(storedAcks()?.batches[completed.id]).toBe(marker(completed))
+    )
+    // A structurally invalid store must not replay old completions as news.
+    expect(success).not.toHaveBeenCalled()
+  })
+
   it("announces a failure that landed while the page was away, once", async () => {
     const success = vi.spyOn(toast, "success")
     const failure = vi.spyOn(toast, "error")
@@ -151,7 +241,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [failed] }),
+        json: discovery({ recentOutcomes: [failed] }),
       },
     ])
 
@@ -177,7 +267,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [completed] }),
+        json: discovery({ recentOutcomes: [completed] }),
       },
     ])
 
@@ -215,7 +305,9 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [newFailure, oldFailure, oldSuccess] }),
+        json: discovery({
+          recentOutcomes: [newFailure, oldFailure, oldSuccess],
+        }),
       },
     ])
 
@@ -248,7 +340,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [newSuccess, oldFailure] }),
+        json: discovery({ recentOutcomes: [newSuccess, oldFailure] }),
       },
     ])
 
@@ -269,7 +361,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [completed] }),
+        json: discovery({ recentOutcomes: [completed] }),
       },
     ])
 
@@ -298,7 +390,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [newer, older] }),
+        json: discovery({ recentOutcomes: [newer, older] }),
       },
     ])
 
@@ -329,7 +421,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ active, terminals: [older] }),
+        json: discovery({ active, recentOutcomes: [older] }),
       },
       { url: "/api/imports/newer-labeling", json: active },
     ])
@@ -349,7 +441,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ active, terminals: [older] }),
+        json: discovery({ active, recentOutcomes: [older] }),
       },
       { url: "/api/imports/newer-labeling", json: active },
     ])
@@ -394,6 +486,60 @@ describe("import progress discovery", () => {
 
     expect(
       await screen.findByText("Transaktionen werden gespeichert…")
+    ).toBeInTheDocument()
+  })
+
+  it("falls back to the discovered batch when a local batch is gone", async () => {
+    const active = batch()
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("missing") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+      {
+        url: "/api/imports/missing",
+        status: 404,
+        json: { error: "not_found" },
+        gate,
+      },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Kategorien werden ermittelt…")
+      ).not.toBeInTheDocument()
+    )
+
+    release()
+    // The vanished local row must not blank the still-running discovered pill.
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
   })
 
@@ -454,7 +600,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     expect(
       screen.queryByText("Kategorien werden ermittelt…")
     ).not.toBeInTheDocument()
@@ -462,7 +610,13 @@ describe("import progress discovery", () => {
 
   it("never renders a persisted dismissed batch, not even for one frame", async () => {
     const active = batch()
-    localStorage.setItem(DISMISSED_KEY_1, JSON.stringify([active.id]))
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
     stubFetch([
       { url: "/api/imports/current", json: discovery({ active }) },
       { url: "/api/imports/batch-1", json: active },
@@ -489,7 +643,9 @@ describe("import progress discovery", () => {
         discovery({ active })
       )
     )
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
 
     expect(seen).not.toContain(active.id)
     expect(
@@ -500,10 +656,14 @@ describe("import progress discovery", () => {
   it("shows a batch again when a newer run follows an older dismissal", async () => {
     const active = batch({
       updatedAt: "2026-01-01T11:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
     })
     localStorage.setItem(
       DISMISSED_KEY_1,
-      JSON.stringify([{ id: active.id, at: "2026-01-01T10:00:00.000Z" }])
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: "2026-01-01T10:00:00.000Z" }],
+      })
     )
     stubFetch([
       { url: "/api/imports/current", json: discovery({ active }) },
@@ -515,6 +675,37 @@ describe("import progress discovery", () => {
     expect(
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
+  })
+
+  it("keeps a dismissed active batch hidden across stage progress", async () => {
+    // A dismissal is tied to the completion epoch, not the row-write clock:
+    // parsing → importing updates `updatedAt` but must not resurface the pill.
+    const active = batch({
+      status: "importing",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    const { queryClient } = renderProvider()
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import-current"])).toEqual(
+        discovery({ active })
+      )
+    )
+    expect(
+      screen.queryByText("Transaktionen werden gespeichert…")
+    ).not.toBeInTheDocument()
   })
 
   it("keeps polling a dismissed active batch and still announces completion", async () => {
@@ -612,7 +803,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start"))
     fireEvent.click(screen.getByText("dismiss"))
 
@@ -724,7 +917,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start"))
     expect(
       await screen.findByText("Transaktionen werden gespeichert…")
@@ -791,7 +986,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start-1"))
     fireEvent.click(screen.getByText("dismiss"))
 
@@ -805,7 +1002,7 @@ describe("import progress discovery", () => {
     expect(success.mock.calls[0]?.[1]?.description).toContain("first.csv")
   })
 
-  it("does not resurrect a discovered batch that finishes after the local pill is dismissed", async () => {
+  it("keeps the discovered terminal card when it finishes after the local pill is dismissed", async () => {
     const success = vi.spyOn(toast, "success")
     const discovered = batch({
       id: "discovered",
@@ -862,15 +1059,24 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start"))
     expect(await screen.findByText("Import fehlgeschlagen")).toBeInTheDocument()
+    // The local batch is dismissed, so the discovered batch owns the pill.
     fireEvent.click(screen.getByText("dismiss"))
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
 
     release()
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0]?.[1]?.description).toContain("discovered.csv")
-    expect(screen.queryByText("discovered.csv")).not.toBeInTheDocument()
+    // It was the visible pill when it finished: keep the summary until the
+    // user dismisses it, instead of vanishing behind a stale local id.
+    expect(await screen.findByText("Import abgeschlossen")).toBeInTheDocument()
+    expect(screen.getByText("discovered.csv")).toBeInTheDocument()
   })
 
   it("does not resurrect a discovered batch that finished behind a local one", async () => {
@@ -893,6 +1099,11 @@ describe("import progress discovery", () => {
       error: "local failure",
     })
 
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
     function Controls() {
       const { startPolling, clearActive } = useActiveImport()
       return createElement(
@@ -912,7 +1123,7 @@ describe("import progress discovery", () => {
         url: "/api/imports/current",
         json: discovery({ active: discovered }),
       },
-      { url: "/api/imports/discovered", json: finished },
+      { url: "/api/imports/discovered", json: finished, gate },
       { url: "/api/imports/local", json: local },
     ])
 
@@ -925,10 +1136,14 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start"))
     expect(await screen.findByText("Import fehlgeschlagen")).toBeInTheDocument()
-    // The discovered batch finished while the local one owned the pill.
+    // Now the local batch owns the pill; the discovered batch finishes behind
+    // it and must not resurface after the local pill is dismissed.
+    release()
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getByText("dismiss"))
@@ -1030,7 +1245,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [newer] }),
+        json: discovery({ recentOutcomes: [newer] }),
         once: true,
       },
       { url: "/api/imports/old-batch", json: older },
@@ -1059,7 +1274,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [newer] }),
+        json: discovery({ recentOutcomes: [newer] }),
       },
     ])
     renderProvider()
@@ -1083,7 +1298,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ userId: 2, terminals: [failed] }),
+        json: discovery({ storageId: STORAGE_ID_2, recentOutcomes: [failed] }),
       },
     ])
 
@@ -1094,20 +1309,21 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
     expect(storedAcks(ACK_KEY_2)?.batches[failed.id]).toBe(marker(failed))
     // User 1's store is untouched.
-    expect(storedAcks(ACK_KEY_1)).toEqual({ batches: {} })
+    expect(storedAcks(ACK_KEY_1)).toEqual({ version: 1, batches: {} })
   })
 
-  it("keeps an earlier dismissal timestamp when a later batch is dismissed", async () => {
-    const success = vi.spyOn(toast, "success")
+  it("keeps an earlier active dismissal when a later batch is dismissed", async () => {
     const first = batch({
       id: "batch-1",
       fileName: "first.csv",
-      status: "completed",
+      status: "labeling",
+      completedAt: "2026-01-01T10:00:00.000Z",
     })
     const second = batch({
       id: "batch-2",
       fileName: "second.csv",
-      status: "completed",
+      status: "labeling",
+      completedAt: "2026-01-01T11:00:00.000Z",
     })
 
     function Controls() {
@@ -1144,39 +1360,42 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
-    fireEvent.click(screen.getByText("start-1"))
-    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByText("dismiss"))
-
     const readEntries = () =>
-      JSON.parse(localStorage.getItem(DISMISSED_KEY_1) ?? "[]") as Array<{
-        id: string
-        at: string
-      }>
-    await waitFor(() =>
-      expect(readEntries().find((entry) => entry.id === first.id)?.at).toEqual(
-        expect.any(String)
-      )
-    )
-    const firstDismissedAt = readEntries().find(
-      (entry) => entry.id === first.id
-    )?.at
+      (
+        JSON.parse(
+          localStorage.getItem(DISMISSED_KEY_1) ?? '{"entries":[]}'
+        ) as {
+          entries: Array<{ id: string; completedAt: string | null }>
+        }
+      ).entries
 
-    // Force a different millisecond so a re-stamp would be observable.
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    fireEvent.click(screen.getByText("start-2"))
-    await waitFor(() => expect(success).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
+    fireEvent.click(screen.getByText("start-1"))
+    await screen.findByText("first.csv")
     fireEvent.click(screen.getByText("dismiss"))
-
     await waitFor(() =>
-      expect(readEntries().find((entry) => entry.id === second.id)?.at).toEqual(
-        expect.any(String)
-      )
+      expect(readEntries().find((entry) => entry.id === first.id)).toEqual({
+        id: first.id,
+        completedAt: first.completedAt,
+      })
     )
-    expect(readEntries().find((entry) => entry.id === first.id)?.at).toBe(
-      firstDismissedAt
+
+    fireEvent.click(screen.getByText("start-2"))
+    await screen.findByText("second.csv")
+    fireEvent.click(screen.getByText("dismiss"))
+    await waitFor(() =>
+      expect(readEntries().find((entry) => entry.id === second.id)).toEqual({
+        id: second.id,
+        completedAt: second.completedAt,
+      })
     )
+    // Dismissing another batch must not rewrite the first entry's epoch.
+    expect(readEntries().find((entry) => entry.id === first.id)).toEqual({
+      id: first.id,
+      completedAt: first.completedAt,
+    })
   })
 
   it("persists a dismissal recorded before discovery resolves", async () => {
@@ -1220,16 +1439,17 @@ describe("import progress discovery", () => {
     release()
 
     await waitFor(() => {
-      const entries = JSON.parse(
-        localStorage.getItem(DISMISSED_KEY_1) ?? "[]"
-      ) as Array<string | { id: string }>
-      expect(
-        entries.some((entry) =>
-          typeof entry === "string"
-            ? entry === active.id
-            : entry.id === active.id
-        )
-      ).toBe(true)
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? '{"version":1,"entries":[]}'
+      ) as {
+        version: number
+        entries: Array<{ id: string; completedAt: string | null }>
+      }
+      expect(store.version).toBe(1)
+      expect(store.entries.find((entry) => entry.id === active.id)).toEqual({
+        id: active.id,
+        completedAt: active.completedAt,
+      })
     })
 
     first.unmount()
@@ -1246,7 +1466,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     expect(screen.queryByText("local.csv")).not.toBeInTheDocument()
   })
 
@@ -1295,7 +1517,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [failed] }),
+        json: discovery({ recentOutcomes: [failed] }),
       },
     ])
     renderProvider()
@@ -1316,7 +1538,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [failed] }),
+        json: discovery({ recentOutcomes: [failed] }),
       },
     ])
 
@@ -1332,7 +1554,7 @@ describe("import progress discovery", () => {
     stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [failed] }),
+        json: discovery({ recentOutcomes: [failed] }),
       },
     ])
     renderProvider()
@@ -1343,6 +1565,69 @@ describe("import progress discovery", () => {
       })
     )
     expect(failure).toHaveBeenCalledTimes(1)
+  })
+
+  it("falls back to sessionStorage for dismissals too", async () => {
+    const session = memoryStorage()
+    vi.stubGlobal("localStorage", throwingStorage())
+    vi.stubGlobal("sessionStorage", session.storage)
+
+    const active = batch()
+
+    function Dismiss() {
+      const { clearActive } = useActiveImport()
+      return createElement("button", { onClick: clearActive }, "dismiss")
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    const first = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Dismiss),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByText("dismiss"))
+
+    await waitFor(() =>
+      expect(
+        JSON.parse(session.map.get(DISMISSED_KEY_1) ?? "null")
+      ).toMatchObject({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
+
+    first.unmount()
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(JSON.parse(session.map.get(ACK_KEY_1) ?? "null")).toMatchObject({
+        version: 1,
+      })
+    )
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
   })
 
   it("merges an ack written by another tab when persisting", async () => {
@@ -1373,7 +1658,9 @@ describe("import progress discovery", () => {
     )
 
     // Discovery has settled and written its (empty) store.
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
 
     // Another tab acknowledges a different batch after this tab discovered.
     const otherMarker = "completed:2026-01-01T09:00:00.000Z"
@@ -1417,7 +1704,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
 
     // Another tab has already seen and announced this completion.
     localStorage.setItem(
@@ -1484,7 +1773,9 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    await waitFor(() =>
+      expect(storedAcks()).toEqual({ version: 1, batches: {} })
+    )
     fireEvent.click(screen.getByText("start-1"))
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(storedAcks()?.batches[completed.id]).toBe(marker(completed))
@@ -1522,7 +1813,7 @@ describe("import progress discovery", () => {
     const { calls } = stubFetch([
       {
         url: "/api/imports/current",
-        json: discovery({ terminals: [prior] }),
+        json: discovery({ recentOutcomes: [prior] }),
         gate,
       },
       { url: "/api/imports/local-batch", json: local },
