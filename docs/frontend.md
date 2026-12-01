@@ -25,7 +25,8 @@ vs. common knowledge — the vendored docs under
 
 Provider nesting (`components/providers.tsx`): ThemeProvider →
 QueryClientProvider → TooltipProvider → ActiveImportProvider →
-DragDropProvider → children + ImportProgressPill + Toaster. The agent panel
+DragDropProvider → children + AppOverlays (ImportProgressPill + Toaster,
+repositioned under the mobile agent dock). The agent panel
 ([ADR-0033](adr/adr-0033-agent-panel-tool-loop.md)) deliberately adds **no
 provider**: its open/width state lives in a module-level
 `useSyncExternalStore` store (see below).
@@ -133,7 +134,7 @@ deliberately conservative; only a few things poll:
 | `["label-rules", ruleId, "matches"]` | rule match preview          | live: refetched by invalidation while the dialog is open                                             |
 | `["imports"]`                        | import history              | 5 s                                                                                                  |
 | `["import-current"]`                 | active + recent outcomes    | once on full page load                                                                               |
-| `["import", batchId]`                | active batch status         | **1 s, only while non-terminal**                                                                     |
+| `["import", batchId]`                | active batch status         | **1 s, only while non-terminal** (backs off exponentially to 30 s after consecutive fetch failures)  |
 | `["llm-health"]`                     | LLM reachability            | 30 s                                                                                                 |
 | `["plans"]` / `["plans", params]`    | full list / paged plan list | —                                                                                                    |
 | `["plan-occurrences", params]`       | expanded occurrences        | — (fetched per visible calendar range)                                                               |
@@ -413,7 +414,10 @@ newest outcome when it is actionable: a failure, or a completion whose
 missing-category summary is non-empty (that one uses the warning toast), so
 opening the app on a new device does not replay a stack of stale "Import
 abgeschlossen" toasts or an old failure that a later success superseded
-([ADR-0039](adr/adr-0039-import-progress-restore.md)).
+([ADR-0039](adr/adr-0039-import-progress-restore.md)). The suppression never
+swallows a batch this tab is already observing (a local upload whose 202
+arrived before the bootstrap response, or the discovered active batch): that
+terminal is live news and is announced even on a first visit.
 
 For a terminal batch, the shared "ohne Kategorie" summary appears in the
 completed/failed pill, the active card, the history row and the
@@ -429,12 +433,15 @@ empty/oversized upload, internal error) to German in `lib/import/format.ts`;
 an unrecognized technical message falls back to a generic German sentence
 (the detail stays in the server log). Terminal pill/card summaries also append
 the outcome's relative age; the history timestamp is labeled "Erstellt" and a
-terminal row shows "Beendet <time>", so neither is mistaken for the other.
+terminal row shows a neutral "Ende <time>", so neither is mistaken for the
+other (a failed row's red badge and error line carry the outcome).
 
 Outcomes are recorded in `localStorage` under a per-identity key
-(`geldlage.import.acknowledged.<storageId>`) as `{version: 1, savedAt, batches}`, where
-`batches` maps each batch id to its status + `updatedAt` (the persistence and
-merge rules live in `lib/import/browser-store.ts`, not in the provider).
+(`geldlage.import.acknowledged.<storageId>`) as
+`{version: 1, savedAt, batches, ackedAt}`, where `batches` maps each batch id
+to its status + `updatedAt` and `ackedAt` records when this browser last
+acknowledged it (the persistence and merge rules live in
+`lib/import/browser-store.ts`, not in the provider).
 `<storageId>` is an opaque hash of the OIDC issuer + subject returned by the
 bootstrap endpoint, not `users.id`: the numeric key is an `AUTOINCREMENT`
 value that can be
@@ -446,9 +453,12 @@ batch, so another tab's acknowledgments are not overwritten. If
 `localStorage` is unavailable (or a quota-blocked write leaves a stale copy),
 the same data falls back to `sessionStorage`; both copies carry a `savedAt`
 timestamp (diagnostic only — reads union both copies).
-Acknowledgment reads merge both copies (newest marker per batch, keeping the
-25 newest by marker time), so a quota-blocked copy cannot hide a marker the
-other one has. Dismissal reads union both valid copies by batch id (highest
+Acknowledgment reads merge both copies (newest marker and newest action time
+per batch, keeping the 25 most recently acknowledged), so a quota-blocked
+copy cannot hide a marker the other one has. Trimming by action time, plus
+touching every outcome the bootstrap still returns, prevents a marker-time
+trim from evicting a just-acknowledged older outcome and replaying it on
+every load. Dismissal reads union both valid copies by batch id (highest
 completion epoch) exactly like writes and explicit removals, so an entry that
 exists only in the quota-frozen copy is not dropped and a corrupt or
 unknown-version copy is ignored; the per-id tombstone/`entryAt` filter

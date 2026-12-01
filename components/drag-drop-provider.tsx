@@ -151,8 +151,12 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
       )}
       {isUploading && !indicatorObscured && (
         <div
-          className="fixed bottom-4 z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
+          className="fixed z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
           style={{
+            // Lift above the import pill's measured height: both sit at the
+            // bottom edge, and this badge must never cover the pill's only
+            // dismiss control (especially on a narrow viewport).
+            bottom: "calc(1.5rem + var(--import-pill-height, 0px))",
             right: "calc(1rem + var(--agent-dock-width, 0px))",
           }}
         >

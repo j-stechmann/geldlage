@@ -28,6 +28,7 @@ import {
 import { importProgressPercent } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
+  importStageLabel,
   isPollableImportStatus,
   isTerminalImportStatus,
 } from "@/lib/import/status"
@@ -221,12 +222,13 @@ function ActiveImportCard() {
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
           <CardTitle
-            className="min-w-0 truncate text-base"
+            className="min-w-0 flex-1 truncate text-base"
             title={batch.fileName}
           >
             {batch.fileName}
           </CardTitle>
           <Badge
+            className="max-w-full min-w-0 shrink truncate"
             variant={
               batch.status === "failed"
                 ? "destructive"
@@ -237,9 +239,11 @@ function ActiveImportCard() {
           >
             {batchRecompleted && batch.status === "completed"
               ? "Kategorisierung abgeschlossen"
-              : terminal || polling
-                ? importHistoryStatusLabel(batch.status)
-                : `Unbekannter Status (${batch.status})`}
+              : rerunLabeling
+                ? "Kategorien werden erneut ermittelt…"
+                : terminal || polling
+                  ? importStageLabel(batch.status)
+                  : `Unbekannter Status (${batch.status})`}
           </Badge>
         </div>
         <CardDescription>
@@ -433,7 +437,7 @@ function HistoryTable() {
                           ? ` · ${missingCategorySummary(b)}`
                           : ""}
                         {isTerminalImportStatus(b.status)
-                          ? ` · Beendet ${new Date(b.updatedAt).toLocaleString(
+                          ? ` · Ende ${new Date(b.updatedAt).toLocaleString(
                               "de-DE"
                             )}`
                           : ""}

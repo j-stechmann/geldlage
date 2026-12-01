@@ -1,3 +1,8 @@
+/**
+ * Server-only ordered import reads (drizzle + `lib/db`). Kept out of the
+ * client bundle; only route handlers and their tests may import this module
+ * (enforced by `tests/import-storage-boundary.test.ts`).
+ */
 import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm"
 import type { Db } from "@/lib/db"
 import { ACTIVE_IMPORT_STATUS_SQL, importBatches } from "@/lib/db/schema"

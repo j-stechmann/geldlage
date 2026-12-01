@@ -45,13 +45,36 @@ export function isPollableImportStatus(status: string): boolean {
   return ACTIVE_STATUS_SET.has(status)
 }
 
+/** Base poll cadence while a known active stage is pending. */
+const IMPORT_POLL_INTERVAL_MS = 1000
+/**
+ * Cap for the error backoff. A broken `/api/imports/[id]` (or a server that
+ * keeps 5xx-ing) must not turn the 1 Hz loop into a permanent retry storm;
+ * backing off to 30 s still recovers without a reload. The count resets on
+ * the next successful fetch.
+ */
+const IMPORT_POLL_MAX_INTERVAL_MS = 30_000
+
 /**
  * 1 Hz while a known active stage is pending; no interval for terminal or
- * unknown values. Extracted so the wire-level interval is unit-testable.
+ * unknown values. After consecutive fetch failures (no successful response
+ * for that query yet, or a failed background refetch) the interval
+ * exponentially backs off up to 30 s instead of retrying every second
+ * forever. Extracted so the wire-level interval is unit-testable.
  */
-export function importPollInterval(status: string | undefined): number | false {
-  if (status === undefined) return 1000
-  return isPollableImportStatus(status) ? 1000 : false
+export function importPollInterval(
+  status: string | undefined,
+  failureCount = 0
+): number | false {
+  const base =
+    status === undefined || isPollableImportStatus(status)
+      ? IMPORT_POLL_INTERVAL_MS
+      : false
+  if (base === false || failureCount <= 0) return base
+  // 2^n grows fast; clamp the exponent before multiplying so the value
+  // cannot overflow for a query that has failed for a very long time.
+  const exponent = Math.min(failureCount, 5)
+  return Math.min(IMPORT_POLL_MAX_INTERVAL_MS, base * 2 ** exponent)
 }
 
 /** Long-form stage labels for the floating progress pill / active card. */

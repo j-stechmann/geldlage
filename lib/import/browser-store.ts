@@ -31,12 +31,21 @@ export interface AckStore {
   /** Schema version; unknown versions are treated as "no store" (first visit). */
   version: number
   batches: Record<string, string>
+  /**
+   * When this browser last acknowledged each batch's marker. Trimming is by
+   * this order (the newest acknowledgments), not by the outcome's
+   * `updatedAt`: a re-pointed batch can leave a newer marker behind for a
+   * batch the server no longer returns, and comparing outcome times would
+   * then evict a just-acknowledged older outcome and replay it on every load.
+   * Legacy/unversioned copies derive it from the marker's timestamp.
+   */
+  ackedAt: Record<string, number>
 }
 
 const ACK_STORE_VERSION = 1
 
 export function emptyAckStore(): AckStore {
-  return { version: ACK_STORE_VERSION, batches: {} }
+  return { version: ACK_STORE_VERSION, batches: {}, ackedAt: {} }
 }
 
 function ackStorageKey(storageId: string): string {
@@ -565,30 +574,44 @@ export function isAcknowledged(
   return stored === current
 }
 
-/** Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES. */
-function trimBatches(batches: Record<string, string>): AckStore {
+/** Milliseconds of a marker's ISO timestamp, or 0 for a legacy/malformed one. */
+function markerTimestamp(marker: string): number {
+  const parsed = Date.parse(markerTime(marker))
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/**
+ * Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES.
+ * `ackedAt` is the action time, so a marker for an older outcome that the
+ * user just acknowledged is not evicted by newer outcomes acknowledged
+ * earlier (the defect a marker-time trim has). Missing timestamps fall back
+ * to the marker's own ISO time, which preserves the old behavior for legacy
+ * copies. Equal timestamps keep insertion order (Array#sort is stable).
+ */
+function trimBatches(
+  batches: Record<string, string>,
+  ackedAt: Record<string, number> = {}
+): AckStore {
   const entries = Object.entries(batches)
   if (entries.length <= MAX_TRACKED_BATCHES) {
-    return { version: ACK_STORE_VERSION, batches }
+    return { version: ACK_STORE_VERSION, batches, ackedAt }
   }
-  // Capacity is by marker time, not by whichever copy happened to be merged
-  // last: a full older session store must not evict 25 newer local markers.
-  // Equal timestamps keep insertion order (Array#sort is stable), preserving
-  // the "least recently acknowledged" tie-break.
   const kept = entries
     .map(([id, marker], index) => ({
       id,
       marker,
       index,
-      time: markerTime(marker),
+      time: ackedAt[id] ?? markerTimestamp(marker),
     }))
-    .sort((a, b) =>
-      a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
-    )
+    .sort((a, b) => (a.time === b.time ? a.index - b.index : a.time - b.time))
     .slice(-MAX_TRACKED_BATCHES)
   const next: Record<string, string> = {}
-  for (const { id, marker } of kept) next[id] = marker
-  return { version: ACK_STORE_VERSION, batches: next }
+  const nextAckedAt: Record<string, number> = {}
+  for (const { id, marker } of kept) {
+    next[id] = marker
+    if (ackedAt[id] !== undefined) nextAckedAt[id] = ackedAt[id]
+  }
+  return { version: ACK_STORE_VERSION, batches: next, ackedAt: nextAckedAt }
 }
 
 /** ISO-timestamp part of a `${status}:${updatedAt}` marker (sorts lexically). */
@@ -605,15 +628,20 @@ function markerStatus(marker: string): string {
 
 export function withAcknowledged(
   store: AckStore,
-  batch: ImportBatchRow
+  batch: ImportBatchRow,
+  acknowledgedAt = Date.now()
 ): AckStore {
   const batches = { ...store.batches }
+  const ackedAt = { ...store.ackedAt }
   // Re-insert existing ids so object order stays "least recently acknowledged
   // first" and trimBatches evicts the oldest markers rather than a stale slot
-  // position.
+  // position. Refresh the action time even for an already-acknowledged
+  // marker: a bootstrap returns it again, and that touch keeps a returned
+  // outcome ahead of older acknowledgments that are no longer surfaced.
   delete batches[batch.id]
   batches[batch.id] = markerFor(batch)
-  return trimBatches(batches)
+  ackedAt[batch.id] = acknowledgedAt
+  return trimBatches(batches, ackedAt)
 }
 
 /**
@@ -624,8 +652,14 @@ export function withAcknowledged(
  */
 export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
   const batches = { ...base.batches }
+  const ackedAt = { ...base.ackedAt }
   for (const [id, marker] of Object.entries(overlay.batches)) {
     const existing = batches[id]
+    // Acknowledgment time is a per-id max, independent of which marker wins:
+    // a full older copy must not evict a marker this tab just acknowledged,
+    // while a newer cross-tab acknowledgment still refreshes the slot.
+    const overlayAck = overlay.ackedAt[id] ?? markerTimestamp(marker)
+    ackedAt[id] = Math.max(ackedAt[id] ?? 0, overlayAck)
     if (existing === undefined) {
       batches[id] = marker
     } else {
@@ -649,7 +683,7 @@ export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
   }
   // Keep the capacity an invariant of the store API, not only of callers that
   // happen to go through `withAcknowledged`/`writeAckStore`.
-  return trimBatches(batches)
+  return trimBatches(batches, ackedAt)
 }
 
 function parseAckStore(raw: string | null): AckStore | null {
@@ -658,6 +692,7 @@ function parseAckStore(raw: string | null): AckStore | null {
     const value = JSON.parse(raw) as {
       version?: unknown
       batches?: unknown
+      ackedAt?: unknown
     } | null
     if (!value || typeof value !== "object" || Array.isArray(value)) return null
     // Missing version = the legacy unversioned shape from this branch's
@@ -676,11 +711,27 @@ function parseAckStore(raw: string | null): AckStore | null {
       return null
     }
     const batches: Record<string, string> = {}
+    const ackedAt: Record<string, number> = {}
     for (const [id, marker] of Object.entries(value.batches)) {
-      if (typeof marker === "string") batches[id] = marker
+      if (typeof marker === "string") {
+        batches[id] = marker
+        // Legacy copies (and seeds from before ackedAt) have no action time;
+        // fall back to the marker's ISO timestamp so the oldest outcomes are
+        // still evicted first.
+        ackedAt[id] = markerTimestamp(marker)
+      }
+    }
+    if (value.ackedAt && typeof value.ackedAt === "object") {
+      for (const [id, at] of Object.entries(
+        value.ackedAt as Record<string, unknown>
+      )) {
+        if (typeof at === "number" && Number.isFinite(at) && batches[id]) {
+          ackedAt[id] = at
+        }
+      }
     }
     // Unknown fields are ignored; the presence of a parsed store is enough.
-    return { version: ACK_STORE_VERSION, batches }
+    return { version: ACK_STORE_VERSION, batches, ackedAt }
   } catch {
     return null
   }
@@ -722,6 +773,7 @@ export function removeAcknowledged(
     const marker = store.batches[id]
     if (marker !== undefined && markerTime(marker) <= suppressedAt) {
       delete store.batches[id]
+      delete store.ackedAt[id]
     }
     return store
   }
@@ -736,7 +788,7 @@ export function removeAcknowledged(
     (current, store) => mergeAckStores(current, store),
     emptyAckStore()
   )
-  const trimmed = trimBatches(merged.batches)
+  const trimmed = trimBatches(merged.batches, merged.ackedAt)
   writeStorage(key, JSON.stringify({ ...trimmed, savedAt: Date.now() }))
   return trimmed
 }
@@ -752,7 +804,7 @@ export function writeAckStore(storageId: string, store: AckStore) {
     (current, stored) => mergeAckStores(current, stored),
     store
   )
-  const trimmed = trimBatches(merged.batches)
+  const trimmed = trimBatches(merged.batches, merged.ackedAt)
   writeStorage(
     ackStorageKey(storageId),
     JSON.stringify({ ...trimmed, savedAt: Date.now() })

@@ -259,4 +259,21 @@ describe("import status labels", () => {
     // No data yet (initial/error) keeps trying.
     expect(importPollInterval(undefined)).toBe(1000)
   })
+
+  it("backs off exponentially after consecutive fetch failures", () => {
+    // A persistent broken [id] endpoint must not retry at 1 Hz forever.
+    expect(importPollInterval("labeling", 1)).toBe(2000)
+    expect(importPollInterval("labeling", 2)).toBe(4000)
+    expect(importPollInterval("labeling", 3)).toBe(8000)
+    expect(importPollInterval("labeling", 4)).toBe(16000)
+    expect(importPollInterval("labeling", 5)).toBe(30000)
+    expect(importPollInterval("labeling", 500)).toBe(30000)
+    // No data yet and a failure (first fetch failed) backs off the same way.
+    expect(importPollInterval(undefined, 1)).toBe(2000)
+    // Terminal/unknown statuses never poll, even while errors accumulate.
+    expect(importPollInterval("completed", 3)).toBe(false)
+    expect(importPollInterval("queued", 3)).toBe(false)
+    // The first (successful) poll is still 1 Hz.
+    expect(importPollInterval("labeling", 0)).toBe(1000)
+  })
 })

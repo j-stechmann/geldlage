@@ -28,6 +28,7 @@ import {
   renderWithQuery,
   stubFetch,
   stubLocalStorage,
+  stubMatchMedia,
   stubSessionStorage,
 } from "./helpers-dom"
 
@@ -272,6 +273,37 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""))
   })
 
+  it("announces a terminal card through the live region when another tab already toasted it", async () => {
+    const success = vi.spyOn(toast, "success")
+    const active = batch({ id: "discovered", status: "labeling" })
+    const finished = batch({
+      id: "discovered",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    // Another tab already announced this completion and wrote the cross-tab
+    // acknowledgment, so this tab must not toast it again.
+    seedAcks(ACK_KEY_1, {
+      batches: { discovered: `completed:${finished.updatedAt}` },
+    })
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/discovered", json: finished },
+    ])
+
+    renderProvider()
+
+    // The visible card still changes; its live region carries the terminal
+    // state once so a screen-reader user in this tab is not left silent.
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Import umsatz.csv: Import abgeschlossen"
+      )
+    )
+    expect(success).not.toHaveBeenCalled()
+  })
+
   it("polls nothing for an unknown persisted status", async () => {
     const queued = batch({ id: "unknown", status: "queued" })
 
@@ -502,9 +534,10 @@ describe("import progress discovery", () => {
     await waitFor(() =>
       expect(queryClient.getQueryData(["import", active.id])).toBeTruthy()
     )
-    // The dismissal hides the pill, so only the history row can bring it back.
+    // The dismissal hides the pill (the in-page card may still show the
+    // stage), so only the history row can bring the pill back.
     expect(
-      screen.queryByText("Kategorien werden ermittelt…")
+      screen.queryByRole("region", { name: "Import-Fortschritt" })
     ).not.toBeInTheDocument()
     fireEvent.click(
       await screen.findByRole("button", {
@@ -513,7 +546,7 @@ describe("import progress discovery", () => {
     )
 
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByRole("region", { name: "Import-Fortschritt" })
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(document.activeElement?.id).toBe("import-progress-pill")
@@ -676,6 +709,37 @@ describe("import progress discovery", () => {
       ).not.toBeInTheDocument()
     )
     await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
+  })
+
+  it("moves focus into the mobile dock instead of behind it when the pill unmounts", async () => {
+    const dock = document.createElement("div")
+    dock.setAttribute("data-slot", "agent-dock")
+    const close = document.createElement("button")
+    close.setAttribute("aria-label", "Chat schließen")
+    dock.appendChild(close)
+    document.body.appendChild(dock)
+    stubMatchMedia(true)
+
+    const active = batch()
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    try {
+      const { unmount } = renderProvider()
+      const dismiss = await screen.findByRole("button", {
+        name: /Import-Fortschritt ausblenden/,
+      })
+      dismiss.focus()
+      await waitFor(() => expect(document.activeElement).toBe(dismiss))
+      unmount()
+      // The full-screen dock is now the only interactive surface; focus must
+      // not land on a page control hidden behind it.
+      await waitFor(() => expect(document.activeElement).toBe(close))
+    } finally {
+      dock.remove()
+    }
   })
 
   it("re-shows a cross-tab dismissal without waiting for an unrelated render", async () => {
@@ -1077,9 +1141,11 @@ describe("import progress discovery", () => {
       )
     )
 
+    // Card badge + card description + pill badge all agree on the re-run copy
+    // (the history row keeps the short stage label).
     expect(
       await screen.findAllByText("Kategorien werden erneut ermittelt…")
-    ).toHaveLength(2)
+    ).toHaveLength(3)
     expect(screen.queryByText(/10 Zeilen/)).not.toBeInTheDocument()
     expect(
       screen.queryByRole("progressbar", {
@@ -2936,7 +3002,7 @@ describe("import progress discovery", () => {
       )
     )
 
-    await screen.findByText("Kategorien werden ermittelt…")
+    await screen.findByRole("region", { name: "Import-Fortschritt" })
     fireEvent.click(
       screen.getByRole("button", { name: /Import-Fortschritt ausblenden/ })
     )
@@ -4639,6 +4705,84 @@ describe("import browser store", () => {
     expect(store.batches["batch-29"]).toBe(
       marker(batch({ id: "batch-29", status: "completed" }))
     )
+  })
+
+  it("keeps a just-acknowledged older outcome even when 25 newer markers exist", () => {
+    let store = emptyAckStore()
+    for (let i = 0; i < 25; i++) {
+      const newer = batch({
+        id: `newer-${i}`,
+        status: "completed",
+        updatedAt: new Date(Date.UTC(2026, 0, 2, 0, i)).toISOString(),
+      })
+      // All acknowledged before the older outcome below.
+      store = withAcknowledged(store, newer, 1_000 + i)
+    }
+    const older = batch({
+      id: "older",
+      status: "failed",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    store = withAcknowledged(store, older, 5_000)
+
+    expect(store.batches[older.id]).toBe(marker(older))
+    expect(Object.keys(store.batches)).toHaveLength(25)
+    // The oldest *acknowledgment* loses, not the oldest outcome.
+    expect(store.batches["newer-0"]).toBeUndefined()
+  })
+
+  it("does not replay a just-acknowledged older outcome on the next load", async () => {
+    const failure = vi.spyOn(toast, "error")
+    const older = batch({
+      id: "older",
+      status: "failed",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const batches: Record<string, string> = {}
+    const ackedAt: Record<string, number> = {}
+    for (let i = 0; i < 25; i++) {
+      const newer = batch({
+        id: `newer-${i}`,
+        status: "completed",
+        updatedAt: new Date(Date.UTC(2026, 0, 2, 0, i)).toISOString(),
+      })
+      batches[newer.id] = marker(newer)
+      ackedAt[newer.id] = 1_000 + i
+    }
+    localStorage.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 1, batches, ackedAt })
+    )
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [older] }),
+      },
+    ])
+    const first = renderProvider()
+    await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(storedAcks()?.batches[older.id]).toBe(marker(older))
+    )
+    first.unmount()
+
+    const secondStub = stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [older] }),
+      },
+    ])
+    renderProvider()
+    await waitFor(() =>
+      expect(
+        secondStub.calls.filter((call) =>
+          call.url.includes("/api/imports/current")
+        )
+      ).toHaveLength(1)
+    )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(failure).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the newest markers when two full copies are unioned", () => {

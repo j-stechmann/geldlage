@@ -38,7 +38,7 @@ problem is discovery, not progress transport.
    (ADR-0032); browser storage must not be named by it. The namespace is used
    for two per-browser stores:
    - `geldlage.import.acknowledged.<storageId>` —
-     `{version: 1, savedAt, batches: {batchId: "status:updatedAt"}}`. One marker per
+     `{version: 1, savedAt, batches: {batchId: "status:updatedAt"}, ackedAt: {batchId: ms}}`. One marker per
      batch (not a single slot) so acknowledging an older outcome cannot replay
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and, when the browser still has the
@@ -53,11 +53,16 @@ problem is discovery, not progress transport.
      exception: a different status at the same millisecond is a real
      transition (a post-completion failure must still be announced), and at
      equal timestamps a failure marker wins a merge. The store keeps the
-     newest 25 markers. Written to `localStorage` and mirrored to
-     `sessionStorage`; both copies carry `savedAt` for diagnostics — reads
-     union both. Acknowledgment reads merge
-     both copies (newest marker per batch), so private mode or a quota-blocked
-     copy cannot hide a marker the other copy still has.
+     newest 25 acknowledgments by action time (`ackedAt`), not by outcome
+     time: a re-pointed batch leaves a newer marker for a batch the server no
+     longer returns, and a marker-time trim would evict a just-acknowledged
+     older outcome and replay it on every load. Every outcome the bootstrap
+     still returns is re-touched on load, so it stays ahead of older
+     acknowledgments that are no longer surfaced. Written to `localStorage`
+     and mirrored to `sessionStorage`; both copies carry `savedAt` for
+     diagnostics — reads union both. Acknowledgment reads merge both copies
+     (newest marker per batch, newest action time per batch), so private mode
+     or a quota-blocked copy cannot hide a marker the other copy still has.
    - `geldlage.import.dismissed.<storageId>` —
      `{version: 1, savedAt, entries, entryAt}`, where `entries` is the batch
      id + completion epoch and `entryAt` is the time of the last explicit
@@ -117,8 +122,12 @@ problem is discovery, not progress transport.
    missing-category summary says rows still need a category — so a new device
    does not replay stale success toasts; the comparison includes a terminal
    this tab observed live before the bootstrap response, so an older failure
-   cannot follow it. A freshly loaded page writes an empty store so the next
-   completion is not mistaken for a first visit.
+   cannot follow it. A terminal for a batch this tab is already observing — a
+   local upload whose 202 arrived in time, or the discovered active batch — is
+   always announced even on a first visit: suppressing the user's own live
+   outcome as "history" would silently swallow the completion/failure. A
+   freshly loaded page writes an empty store so the next completion is not
+   mistaken for a first visit.
 
 4. **Observation, not just display.** Up to 25 locally started batches stay
    observed for the tab session (the oldest is evicted), and the discovered
@@ -137,7 +146,11 @@ problem is discovery, not progress transport.
    label retry invalidate the import queries when a label/rule change or
    revived exhausted rows can re-point a completed (or retried failed) batch;
    the query then sees `labeling` again and resumes its 1 Hz poll in the
-   current tab.
+   current tab (backing off to 30 s while that request keeps failing).
+   Provider-side bookkeeping stays bounded too: placeholders and re-run flags
+   follow the 25-observed-batch cap, and the explicit in-memory dismiss/show
+   overrides are FIFO-capped at 500 actions per tab. These sets only ever hold
+   batches the user actually interacted with, never server rows.
 
 ## Alternatives considered
 
@@ -153,7 +166,8 @@ problem is discovery, not progress transport.
   identity, which advances only when the batch actually finishes again.
 - **Age cutoff for active batches** — would hide exactly the stuck `labeling`
   batch this feature exists to restore. The cost is bounded to one 1 Hz
-  request per observed active batch per visible tab.
+  request per observed active batch per visible tab, backing off
+  exponentially (max 30 s) while `/api/imports/[id]` keeps failing.
 
 ## Consequences
 

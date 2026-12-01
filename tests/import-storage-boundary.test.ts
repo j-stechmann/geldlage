@@ -4,7 +4,21 @@ import { join } from "node:path"
 
 const ROOTS = ["app", "components", "hooks", "lib"]
 const SOURCE = /\.(?:ts|tsx)$/
-const SERVER_MODULE = "import-storage-namespace"
+
+/**
+ * Modules that must never reach a client component: Node `crypto`, drizzle,
+ * better-sqlite3 or any service that opens the database. The client can only
+ * see the plain wire shapes (`lib/contracts/imports.ts`) and the browser
+ * implementation (`lib/import/browser-store.ts`).
+ */
+const SERVER_ONLY_MODULES = [
+  "@/lib/auth/import-storage-namespace",
+  "@/lib/db",
+  "@/lib/import/active-query",
+  "@/lib/import/counters",
+  "@/lib/import/pipeline",
+  "@/lib/labeller/service",
+]
 
 function sourceFiles(dir: string): string[] {
   const files: string[] = []
@@ -17,15 +31,29 @@ function sourceFiles(dir: string): string[] {
   return files
 }
 
-describe("import-storage-namespace boundary", () => {
-  it("is never imported by a client component", () => {
-    const clientImports = ROOTS.flatMap((root) => sourceFiles(root)).filter(
+function importSpecifiers(source: string): string[] {
+  return [
+    ...source.matchAll(/(?:from\s+|import\s*\()\s*["']([^"']+)["']/g),
+  ].map((match) => match[1])
+}
+
+describe("server-only import modules", () => {
+  it("are never imported by a client component", () => {
+    const violations = ROOTS.flatMap((root) => sourceFiles(root)).flatMap(
       (file) => {
         const source = readFileSync(file, "utf8")
-        return source.includes('"use client"') && source.includes(SERVER_MODULE)
+        if (!source.includes('"use client"')) return []
+        return importSpecifiers(source)
+          .filter((specifier) =>
+            SERVER_ONLY_MODULES.some(
+              (module) =>
+                specifier === module || specifier.startsWith(`${module}/`)
+            )
+          )
+          .map((specifier) => `${file} → ${specifier}`)
       }
     )
 
-    expect(clientImports).toEqual([])
+    expect(violations).toEqual([])
   })
 })

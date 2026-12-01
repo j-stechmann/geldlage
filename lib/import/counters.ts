@@ -1,3 +1,9 @@
+/**
+ * Server-only live label-counter reads (drizzle + `lib/db`). Only route
+ * handlers and their tests may import this module; the client uses the
+ * counters already carried by the import wire rows (enforced by
+ * `tests/import-storage-boundary.test.ts`).
+ */
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { getDb } from "@/lib/db"
 import { transactions } from "@/lib/db/schema"

@@ -33,8 +33,13 @@ import {
  * wrapped/zoomed pill neither covers the composer nor hides the last row.
  */
 export function ImportProgressPill() {
-  const { batch, batchRecompleted, activeBatchId, clearActive } =
-    useActiveImport()
+  const {
+    batch,
+    batchRecompleted,
+    activeBatchId,
+    terminalAnnouncement,
+    clearActive,
+  } = useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
   const pillNodeRef = useRef<HTMLDivElement | null>(null)
   /** Control that had focus before the keyboard user entered the pill. */
@@ -49,6 +54,8 @@ export function ImportProgressPill() {
   const dismissingRef = useRef(false)
   /** Last batch id while the pill was visible, for a cross-tab/404 unmount. */
   const lastBatchIdRef = useRef<string | null>(null)
+  /** Terminal announced through the live region after a cross-tab ack. */
+  const announcedTerminalRef = useRef<string | null>(null)
   const currentBatchId = batch?.id ?? activeBatchId
   useEffect(() => {
     if (currentBatchId === null) return
@@ -104,6 +111,24 @@ export function ImportProgressPill() {
   const restoreFocusAfterUnmount = useCallback(() => {
     if (!hadPillFocusRef.current) return
     const restore = () => {
+      // The full-screen mobile dock unmounts the pill; restoring focus to a
+      // page control behind that overlay would strand the keyboard user on an
+      // invisible element. Move focus into the dock instead.
+      const dock = document.querySelector<HTMLElement>(
+        '[data-slot="agent-dock"]'
+      )
+      const mobile =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("not all and (min-width: 768px)").matches
+      if (dock && mobile) {
+        const close = dock.querySelector<HTMLElement>(
+          'button[aria-label="Chat schließen"]'
+        )
+        if (close) {
+          close.focus({ preventScroll: true })
+          return
+        }
+      }
       const id = lastBatchIdRef.current
       const control = id
         ? document.getElementById(`import-restore-${id}`)
@@ -190,11 +215,40 @@ export function ImportProgressPill() {
   }, [batchId, batchStatus])
 
   // Announce discovery and stage changes, never the 1 Hz counter updates.
-  // The live region is inserted empty; writing text after mount guarantees a
-  // content change for screen readers (and avoids setState-in-effect).
+  // Terminal outcomes are toast-only, except when another tab already
+  // acknowledged the toast: then this tab's live region carries the terminal
+  // state once, so a screen-reader user here is not left with only a silent
+  // visual badge change. The live region is inserted empty; writing text after
+  // mount guarantees a content change for screen readers (and avoids
+  // setState-in-effect).
+  const batchUpdatedAt = batch?.updatedAt
   useEffect(() => {
     const node = statusRef.current
     if (!node) return
+    const terminalMarker =
+      batchId && batchStatus && batchUpdatedAt
+        ? `${batchStatus}:${batchUpdatedAt}`
+        : null
+    const acknowledgedTerminal =
+      batchId !== undefined &&
+      terminalMarker !== null &&
+      terminalAnnouncement?.batchId === batchId &&
+      terminalAnnouncement.marker === terminalMarker
+    const announcementKey = acknowledgedTerminal
+      ? `${batchId}:${terminalMarker}`
+      : null
+    if (
+      announcementKey !== null &&
+      announcedTerminalRef.current !== announcementKey
+    ) {
+      announcedTerminalRef.current = announcementKey
+      node.textContent = `Import ${fileName}: ${
+        batchRecompleted && batchStatus === "completed"
+          ? "Kategorisierung abgeschlossen"
+          : importStageLabel(batchStatus ?? "")
+      }`
+      return
+    }
     node.textContent =
       batchId && batchStatus && fileName && !isTerminalImportStatus(batchStatus)
         ? isPollableImportStatus(batchStatus)
@@ -203,9 +257,17 @@ export function ImportProgressPill() {
                 ? "Kategorien werden erneut ermittelt…"
                 : importStageLabel(batchStatus)
             }`
-          : `Import ${fileName}: Unbekannter Import-Status`
+          : `Import ${fileName}: Unbekannter Status (${batchStatus})`
         : ""
-  }, [batchId, batchStatus, fileName, rerunLabeling])
+  }, [
+    batchId,
+    batchStatus,
+    batchUpdatedAt,
+    batchRecompleted,
+    fileName,
+    rerunLabeling,
+    terminalAnnouncement,
+  ])
 
   // Only a known active stage keeps running in the background; terminal and
   // unknown-status pills are hints, so hiding one must not promise progress.
@@ -344,11 +406,18 @@ export function ImportProgressPill() {
         aria-live="polite"
       />
       <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="truncate text-sm font-medium" title={batch.fileName}>
+        <p
+          className="min-w-0 flex-1 truncate text-sm font-medium"
+          title={batch.fileName}
+        >
           {batch.fileName}
         </p>
-        <div className="flex items-center gap-2">
+        {/* The badge may carry an arbitrary persisted status or a long
+            re-run sentence: let it shrink/truncate instead of pushing the
+            dismiss control out of the pill at narrow widths or text zoom. */}
+        <div className="flex min-w-0 shrink items-center gap-2">
           <Badge
+            className="max-w-full min-w-0 shrink truncate"
             variant={
               batch.status === "failed"
                 ? "destructive"
@@ -422,9 +491,7 @@ export function ImportProgressPill() {
                   ? ` · ${batch.rowsUpdated} aktualisiert`
                   : ""
               }`}
-          {missingSummary
-            ? ` · ${missingSummary} (offene Kategorien erneut versuchen)`
-            : ""}
+          {missingSummary ? ` · ${missingSummary}` : ""}
           {ageSuffix}
         </p>
       ) : (
