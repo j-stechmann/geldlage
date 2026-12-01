@@ -15,31 +15,23 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
+import { useMinuteTick } from "@/hooks/use-minute-tick"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
-
-interface BatchRow {
-  id: string
-  fileName: string
-  status: string
-  error: string | null
-  rowsTotal: number
-  rowsImported: number
-  rowsDuplicate: number
-  rowsUpdated: number
-  labelsTotal: number
-  labelsDone: number
-  labelsFailed: number
-  createdAt: string
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  parsing: "Wird gelesen",
-  importing: "Wird gespeichert",
-  labeling: "Kategorisierung",
-  completed: "Abgeschlossen",
-  failed: "Fehlgeschlagen",
-}
+import {
+  duplicateLabel,
+  importErrorText,
+  importOutcomeAge,
+  missingCategorySummary,
+  rowsLabel,
+} from "@/lib/import/format"
+import { importProgressPercent } from "@/lib/import/progress"
+import {
+  importHistoryStatusLabel,
+  isPollableImportStatus,
+  isTerminalImportStatus,
+} from "@/lib/import/status"
+import type { ImportHistoryResponse } from "@/lib/contracts/imports"
 
 function ImportDropzone() {
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -48,6 +40,12 @@ function ImportDropzone() {
   const queryClient = useQueryClient()
 
   const upload = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+      toast.error("Nur CSV-Dateien werden unterstützt", {
+        description: file.name,
+      })
+      return
+    }
     setIsUploading(true)
     try {
       const body = new FormData()
@@ -66,12 +64,12 @@ function ImportDropzone() {
         toast.error("Es läuft bereits ein Import.")
       } else {
         toast.error("Import fehlgeschlagen", {
-          description: data.error ?? data.message ?? `HTTP ${res.status}`,
+          description: importErrorText(data.error ?? data.message ?? null),
         })
       }
-    } catch (err) {
+    } catch {
       toast.error("Import fehlgeschlagen", {
-        description: err instanceof Error ? err.message : "Netzwerkfehler",
+        description: "Netzwerkfehler. Bitte erneut versuchen.",
       })
     } finally {
       setIsUploading(false)
@@ -148,7 +146,9 @@ function RetryLabelingButton() {
           if (res.status === 202) {
             if ((data.queued ?? 0) > 0) {
               toast.success(
-                `Kategorisierung erneut eingeplant: ${data.queued} Transaktionen`,
+                `Kategorisierung erneut eingeplant: ${data.queued} ${
+                  data.queued === 1 ? "Transaktion" : "Transaktionen"
+                }`,
                 { description: "Die Verarbeitung läuft im Hintergrund." }
               )
             } else {
@@ -160,13 +160,16 @@ function RetryLabelingButton() {
             void queryClient.invalidateQueries({ queryKey: ["analytics"] })
             void queryClient.invalidateQueries({ queryKey: ["categories"] })
           } else {
+            // The route's `message` is a raw technical error (e.g. a SQLITE
+            // failure); keep the German-only UI and let the server log hold
+            // the detail.
             toast.error("Erneuter Versuch fehlgeschlagen", {
-              description: data.message ?? `HTTP ${res.status}`,
+              description: "Bitte versuche es erneut.",
             })
           }
         } catch {
           toast.error("Erneuter Versuch fehlgeschlagen", {
-            description: "Netzwerkfehler",
+            description: "Netzwerkfehler. Bitte erneut versuchen.",
           })
         } finally {
           setBusy(false)
@@ -180,31 +183,60 @@ function RetryLabelingButton() {
 }
 
 function ActiveImportCard() {
-  const { batch, activeBatchId } = useActiveImport()
+  const { batch, batchRecompleted, activeBatchId } = useActiveImport()
+  useMinuteTick(batch !== null && isTerminalImportStatus(batch.status))
   if (!batch || !activeBatchId) return null
 
-  const terminal = batch.status === "completed" || batch.status === "failed"
-  const labelProgress =
-    batch.labelsTotal > 0
-      ? Math.round(
-          ((batch.labelsDone + batch.labelsFailed) / batch.labelsTotal) * 100
-        )
-      : 0
-  const rowProgress =
-    batch.rowsTotal > 0
-      ? Math.round(
-          ((batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated) /
-            batch.rowsTotal) *
-            100
-        )
-      : 0
+  const terminal = isTerminalImportStatus(batch.status)
+  const polling = isPollableImportStatus(batch.status)
+  const labelsProcessed = batch.labelsDone + batch.labelsFailed
+  const rowsProcessed =
+    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated
+  const labelProgress = importProgressPercent(
+    labelsProcessed,
+    batch.labelsTotal,
+    false
+  )
+  const rowProgress = importProgressPercent(
+    rowsProcessed,
+    batch.rowsTotal,
+    false
+  )
+  const missingSummary = missingCategorySummary(batch)
+  const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
+  const ageSuffix = age ? ` · ${age}` : ""
+  // A `labeling` row with a completion epoch is a label-only re-run (label
+  // deletion/rule apply/manual retry), not a fresh import: the original import
+  // counts are no longer the story, so show the re-categorization copy and
+  // only the label bar.
+  const rerunLabeling =
+    !terminal && batch.status === "labeling" && batch.completedAt !== null
+  const showRowProgress =
+    batch.status === "parsing" || batch.status === "importing"
+  const showLabelProgress =
+    batch.status === "labeling" || batch.status === "importing"
+  const badgeLabel =
+    batchRecompleted && batch.status === "completed"
+      ? "Kategorisierung abgeschlossen"
+      : terminal || polling
+        ? // Compact badge: the card description carries the long stage
+          // sentence (and the original counts would crowd the title).
+          importHistoryStatusLabel(batch.status)
+        : `Unbekannter Status (${batch.status})`
 
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base">{batch.fileName}</CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle
+            className="min-w-0 flex-1 truncate text-base"
+            title={batch.fileName}
+          >
+            {batch.fileName}
+          </CardTitle>
           <Badge
+            className="max-w-full min-w-0 shrink truncate"
+            title={badgeLabel}
             variant={
               batch.status === "failed"
                 ? "destructive"
@@ -213,104 +245,270 @@ function ActiveImportCard() {
                   : "default"
             }
           >
-            {STATUS_LABELS[batch.status] ?? batch.status}
+            {badgeLabel}
           </Badge>
         </div>
         <CardDescription>
-          {batch.rowsTotal} Zeilen · {batch.rowsImported} neu ·{" "}
-          {batch.rowsDuplicate} Duplikate · {batch.rowsUpdated} aktualisiert
+          {batchRecompleted && batch.status === "completed" ? (
+            <>Kategorien erneut ermittelt</>
+          ) : rerunLabeling ? (
+            <>Kategorien werden erneut ermittelt…</>
+          ) : batch.status === "parsing" && batch.rowsTotal === 0 ? (
+            <>CSV wird gelesen…</>
+          ) : (
+            <>
+              {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
+              {duplicateLabel(batch.rowsDuplicate)}
+              {batch.rowsUpdated > 0
+                ? ` · ${batch.rowsUpdated} aktualisiert`
+                : ""}
+            </>
+          )}
+          {terminal && missingSummary ? ` · ${missingSummary}` : ""}
+          {ageSuffix}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {!terminal && (
+        {!terminal && polling && (
           <>
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                <span>Speichern</span>
-                <span>
-                  {batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated}
-                  /{batch.rowsTotal}
-                </span>
+            {showRowProgress && batch.rowsTotal > 0 && (
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                  <span>Zeilen</span>
+                  <span>
+                    {rowsProcessed}/{batch.rowsTotal}
+                  </span>
+                </div>
+                <Progress
+                  value={rowProgress}
+                  aria-label="Zeilen in der Import-Karte"
+                  aria-valuetext={`${rowsProcessed} von ${batch.rowsTotal}`}
+                />
               </div>
-              <Progress value={rowProgress} />
-            </div>
-            <div>
-              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                <span>Kategorisierung</span>
-                <span>
-                  {batch.labelsDone}/{batch.labelsTotal}
-                </span>
+            )}
+            {showLabelProgress && batch.labelsTotal > 0 && (
+              <div>
+                <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+                  <span>Kategorisierung</span>
+                  <span>
+                    {labelsProcessed}/{batch.labelsTotal}
+                    {batch.labelsFailed > 0
+                      ? ` (${batch.labelsFailed} fehlgeschlagen)`
+                      : ""}
+                  </span>
+                </div>
+                <Progress
+                  value={labelProgress}
+                  aria-label="Kategorisierung in der Import-Karte"
+                  aria-valuetext={`${labelsProcessed} von ${batch.labelsTotal}`}
+                />
               </div>
-              <Progress value={labelProgress} />
-            </div>
+            )}
           </>
         )}
-        {batch.status === "failed" && batch.error && (
-          <p className="text-sm text-destructive">{batch.error}</p>
+        {batch.status === "failed" && (
+          <p className="text-sm break-words text-destructive">
+            {importErrorText(batch.error)}
+          </p>
         )}
+        {!terminal && !polling ? (
+          <p className="text-sm text-muted-foreground">
+            Dieser Import-Status wird von dieser Version nicht unterstützt.
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   )
 }
 
 function HistoryTable() {
-  const { data, isLoading } = useQuery<{ batches: BatchRow[] }>({
-    queryKey: ["imports"],
-    queryFn: async () => {
-      const res = await apiFetch("/api/imports/history")
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return res.json()
-    },
-    refetchInterval: 5000,
-  })
+  const { showBatch, activeBatchId } = useActiveImport()
+  const { data, isLoading, isError, refetch } = useQuery<ImportHistoryResponse>(
+    {
+      queryKey: ["imports"],
+      queryFn: async () => {
+        const res = await apiFetch("/api/imports/history")
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      },
+      refetchInterval: 5000,
+    }
+  )
+
+  const retryPendingRef = React.useRef(false)
+  const retryBlurredRef = React.useRef(false)
+
+  const retryHistory = async (button: HTMLButtonElement) => {
+    retryPendingRef.current = true
+    retryBlurredRef.current = false
+    const result = await refetch()
+    retryPendingRef.current = false
+    if (result.isError) return
+    const movedDuringRequest = retryBlurredRef.current
+    requestAnimationFrame(() => {
+      // Only take over when the retry button was focused (or its unmount
+      // dropped focus to <body>); a user who moved elsewhere while the
+      // request was in flight keeps their focus.
+      if (movedDuringRequest) return
+      const active = document.activeElement
+      const lostFocus =
+        active === button ||
+        active === document.body ||
+        active === document.documentElement ||
+        active === null
+      if (!lostFocus) return
+      document
+        .getElementById("import-history-title")
+        ?.focus({ preventScroll: true })
+    })
+  }
+
+  const historyError = (message: string) => (
+    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <p role="alert" className="text-sm text-destructive">
+        {message}
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={(event) => void retryHistory(event.currentTarget)}
+        onFocus={() => {
+          // A user who moves away and returns before the request settles still
+          // owns the button at success time; do not remember the old blur.
+          retryBlurredRef.current = false
+        }}
+        onBlur={() => {
+          if (retryPendingRef.current) retryBlurredRef.current = true
+        }}
+      >
+        Erneut versuchen
+      </Button>
+    </div>
+  )
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Import-Verlauf</CardTitle>
+        <h2
+          id="import-history-title"
+          tabIndex={-1}
+          className="w-fit rounded-sm font-heading text-base leading-snug font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Import-Verlauf
+        </h2>
       </CardHeader>
       <CardContent>
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Lädt…</p>
-        ) : (data?.batches.length ?? 0) === 0 ? (
-          <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <FileSpreadsheet className="size-4" /> Noch keine Imports.
-          </p>
+        ) : isError && data === undefined ? (
+          historyError("Der Import-Verlauf konnte nicht geladen werden.")
         ) : (
-          <div className="space-y-2">
-            {data!.batches.map((b) => (
-              <div
-                key={b.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{b.fileName}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
-                    {b.rowsImported} neu · {b.rowsDuplicate} Duplikate ·{" "}
-                    {b.rowsUpdated} aktualisiert
-                    {b.labelsFailed > 0
-                      ? ` · ${b.labelsFailed} ohne Kategorie`
-                      : ""}
-                  </p>
-                  {b.error && (
-                    <p className="mt-1 text-xs text-destructive">{b.error}</p>
-                  )}
-                </div>
-                <Badge
-                  variant={
-                    b.status === "failed"
-                      ? "destructive"
-                      : b.status === "completed"
-                        ? "secondary"
-                        : "default"
-                  }
-                >
-                  {STATUS_LABELS[b.status] ?? b.status}
-                </Badge>
+          <>
+            {isError
+              ? historyError(
+                  "Der Import-Verlauf konnte nicht aktualisiert werden."
+                )
+              : null}
+            {(data?.batches.length ?? 0) === 0 ? (
+              <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+                <FileSpreadsheet className="size-4" /> Noch keine Imports.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {data!.batches.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p
+                        className="truncate text-sm font-medium"
+                        title={b.fileName}
+                      >
+                        {b.fileName}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Erstellt {new Date(b.createdAt).toLocaleString("de-DE")}{" "}
+                        · {b.rowsImported} neu ·{" "}
+                        {duplicateLabel(b.rowsDuplicate)}
+                        {b.rowsUpdated > 0
+                          ? ` · ${b.rowsUpdated} aktualisiert`
+                          : ""}
+                        {isTerminalImportStatus(b.status) &&
+                        missingCategorySummary(b)
+                          ? ` · ${missingCategorySummary(b)}`
+                          : ""}
+                        {isTerminalImportStatus(b.status)
+                          ? ` · Ende ${new Date(b.updatedAt).toLocaleString(
+                              "de-DE"
+                            )}`
+                          : ""}
+                      </p>
+                      {b.status === "failed" && (
+                        <p className="mt-1 text-xs break-words text-destructive">
+                          {importErrorText(b.error)}
+                        </p>
+                      )}
+                      {!isTerminalImportStatus(b.status) &&
+                      !isPollableImportStatus(b.status) ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Dieser Import-Status wird von dieser Version nicht
+                          unterstützt.
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {isPollableImportStatus(b.status) &&
+                        b.id !== activeBatchId && (
+                          <Button
+                            id={`import-restore-${b.id}`}
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Fortschritt anzeigen: ${b.fileName}`}
+                            onClick={() => {
+                              // Hand the row over as a placeholder: the pill shows
+                              // immediately and records the run's real completedAt
+                              // epoch if dismissed before the query resolves.
+                              showBatch(b.id, b)
+                              requestAnimationFrame(() => {
+                                const pill = document.getElementById(
+                                  "import-progress-pill"
+                                )
+                                if (pill) {
+                                  pill.focus()
+                                  return
+                                }
+                                // The row vanished before the pill mounted:
+                                // keep focus on the stable history heading
+                                // rather than dropping it to <body>.
+                                document
+                                  .getElementById("import-history-title")
+                                  ?.focus({ preventScroll: true })
+                              })
+                            }}
+                          >
+                            Fortschritt anzeigen
+                          </Button>
+                        )}
+                      <Badge
+                        className="max-w-full min-w-0 truncate"
+                        title={importHistoryStatusLabel(b.status)}
+                        variant={
+                          b.status === "failed"
+                            ? "destructive"
+                            : b.status === "completed"
+                              ? "secondary"
+                              : "default"
+                        }
+                      >
+                        {importHistoryStatusLabel(b.status)}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </CardContent>
     </Card>
@@ -335,8 +533,8 @@ export default function ImportsPage() {
         <ImportDropzone />
         <ActiveImportCard />
       </div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 text-sm text-muted-foreground">
           Konfiguration: LLM-URL (llama-server) und Kategoriensprache werden
           über Umgebungsvariablen gesetzt (LLM_BASE_URL, LLM_LANGUAGE).
         </p>

@@ -56,6 +56,12 @@ function invalidateAll(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ["analytics"] })
   void queryClient.invalidateQueries({ queryKey: ["categories"] })
   void queryClient.invalidateQueries({ queryKey: ["prediction"] })
+  // Deleting a label or applying a rule re-points owning completed imports to
+  // `labeling`. Refetch their (possibly terminal, and therefore no longer
+  // polling) rows so the progress pill resumes and the history shows the
+  // re-point instead of a stale "Abgeschlossen".
+  void queryClient.invalidateQueries({ queryKey: ["import"] })
+  void queryClient.invalidateQueries({ queryKey: ["imports"] })
 }
 
 function OriginBadge({ origin }: { origin: string }) {
@@ -708,6 +714,7 @@ export default function LabelsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label={`Label ${label.name} umbenennen`}
                       onClick={() => setRenameTarget(label)}
                     >
                       <Pencil className="size-3.5" />
@@ -715,6 +722,7 @@ export default function LabelsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label={`Label ${label.name} löschen`}
                       onClick={() => setDeleteTarget(label)}
                     >
                       <Trash2 className="size-3.5" />

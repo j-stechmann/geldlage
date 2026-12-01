@@ -65,6 +65,10 @@ Keycloak, Authentik, Authelia, Pocket ID, …) plus **per-user data isolation**:
 
 - Positive: network exposure is now defensible; per-user isolation is
   enforced at the query layer; learned-rule injection stays private per user.
+  Route-level `requireSession` also re-checks the JWT's `uid` against the
+  durable `(issuer, subject)` row, so a stateless cookie that survived a
+  fresh-start wipe cannot read or write the new owner of a recycled
+  `AUTOINCREMENT` id (the proxy itself remains a stateless cookie gate).
 - Negative: startup now requires a reachable-ish issuer URL config (discovery
   is lazy — the app boots without the provider online, login fails until it
   is up); zero-secret is gone (`SESSION_SECRET`); sessions are not server-side

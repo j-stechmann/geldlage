@@ -131,6 +131,7 @@ here. Guides cross-link to the ADRs they implement.
 | [0024](adr/adr-0024-ui-stack-tailwind-shadcn-base-ui.md) | Tailwind v4 + shadcn "base-nova" on @base-ui/react              |
 | [0025](adr/adr-0025-manual-api-validation.md)            | Manual API validation; zod reserved for environment config      |
 | [0026](adr/adr-0026-server-side-table.md)                | Server-side SQL filtering/sorting/pagination; hand-rolled table |
+| [0039](adr/adr-0039-import-progress-restore.md)          | Import-progress restore; browser-scoped outcome acks/dismissals |
 
 ### Analytics
 

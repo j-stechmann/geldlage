@@ -25,9 +25,9 @@ import {
 } from "@/lib/db/match"
 import { hasLabelableRows, pruneOrphanCategories } from "@/lib/labeller/service"
 import { notifyImportCommitted } from "@/lib/prediction/triggers"
-
-export type ImportStage =
-  "parsing" | "importing" | "labeling" | "completed" | "failed"
+import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
+import { monotonicCompletedAtSql } from "@/lib/import/epoch"
+import { STUCK_IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 export interface StartImportResult {
   batchId: string
@@ -224,11 +224,12 @@ async function runImportJob(
         .where(eq(importBatches.id, batchId))
         .run()
     } else {
+      const completedNow = new Date().toISOString()
       db.update(importBatches)
         .set({
           status: "completed",
-          completedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          completedAt: monotonicCompletedAtSql(completedNow),
+          updatedAt: monotonicCompletedAtSql(completedNow),
         })
         .where(eq(importBatches.id, batchId))
         .run()
@@ -247,6 +248,11 @@ async function runImportJob(
         .set({
           status: "failed",
           error: (err as Error).message,
+          // The failure transition clears the epoch; a retried batch can
+          // complete later and get a fresh one. A batch that was already
+          // flipped to completed and then failed in the post-completion prune
+          // must not keep a completion epoch.
+          completedAt: null,
           updatedAt: new Date().toISOString(),
         })
         .where(eq(importBatches.id, batchId))
@@ -278,10 +284,15 @@ export function resetStuckBatches(): number {
     .update(importBatches)
     .set({
       status: "failed",
-      error: "interrupted by server restart",
+      error: IMPORT_ERROR_SERVER_RESTART,
+      // The failure transition clears the epoch; a retried batch can complete
+      // later and get a fresh one. Drop any epoch left by a latent or
+      // hand-edited active row so dismissal/ack epoch logic cannot confuse it
+      // with the previous completion.
+      completedAt: null,
       updatedAt: new Date().toISOString(),
     })
-    .where(inArray(importBatches.status, ["parsing", "importing"]))
+    .where(inArray(importBatches.status, [...STUCK_IMPORT_STATUSES]))
     .returning({ id: importBatches.id })
     .all()
   return result.length
@@ -297,19 +308,65 @@ export function resetStuckBatches(): number {
  */
 export function resetFailedLabels(maxAttempts: number, userId: number): number {
   const db = getDb()
-  const result = db
-    .update(transactions)
-    .set({
-      labelStatus: "pending",
-      labelAttempts: 0,
-      updatedAt: new Date().toISOString(),
-    })
-    .where(
-      sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId}`
-    )
-    .returning({ id: transactions.id })
-    .all()
-  return result.length
+  return db.transaction((tx) => {
+    const now = new Date().toISOString()
+    const result = tx
+      .update(transactions)
+      .set({
+        labelStatus: "pending",
+        labelAttempts: 0,
+        updatedAt: now,
+      })
+      .where(
+        sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId} AND ${transactions.status} = 'Gebucht'`
+      )
+      .returning({ id: transactions.id, batchId: transactions.batchId })
+      .all()
+    // Retrying capped rows gives a completed batch claimable work again.
+    // Point its owning completed batches back to `labeling` (same bookkeeping
+    // as label deletion / rule apply) so the progress pill resumes and the
+    // worker completes the batch again; otherwise the terminal card would
+    // keep its stale "ohne Kategorie" count while the rows are relabeled.
+    const batchIds = new Set<string>()
+    for (const row of result) {
+      if (row.batchId !== null) batchIds.add(row.batchId)
+    }
+    if (batchIds.size > 0) {
+      // Same bookkeeping as label deletion / rule apply: refresh the stored
+      // counters even though the import API reads live values, because the
+      // agent query catalog exposes these columns. Do this for every batch
+      // whose rows were revived, including one already in `labeling`.
+      tx.update(importBatches)
+        .set({
+          labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            inArray(importBatches.id, [...batchIds]),
+            // Defense in depth: the id came from a user-scoped transaction,
+            // but the batch must still belong to that same user before its
+            // counters/status are touched.
+            eq(importBatches.userId, userId)
+          )
+        )
+        .run()
+      // Terminal batches that now own revived rows become active again.
+      tx.update(importBatches)
+        .set({ status: "labeling", error: null, updatedAt: now })
+        .where(
+          and(
+            inArray(importBatches.id, [...batchIds]),
+            inArray(importBatches.status, ["completed", "failed"]),
+            eq(importBatches.userId, userId)
+          )
+        )
+        .run()
+    }
+    return result.length
+  })
 }
 
 export { hashTransaction, HASH_VERSION }
@@ -502,7 +559,10 @@ export function runReconcileAndDedupeStage(
       rowsImported: imported,
       rowsDuplicate: duplicateCount,
       rowsUpdated: updatedCount,
-      labelsTotal: imported,
+      // Same definition as the re-point/retry paths: every labelable row the
+      // batch now owns, including re-pointed updates. `imported` alone would
+      // make the stored counters disagree with a later live recount.
+      labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
       updatedAt: new Date().toISOString(),
     })
     .where(eq(importBatches.id, batchId))

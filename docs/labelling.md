@@ -191,8 +191,13 @@ Manual assignment in the transactions table **learns a rule** from the exact
   `labeling`, refreshes `labels_total`, and lets the FK cascade remove the
   label's rules — all in one transaction (see [api.md](api.md),
   `DELETE /api/labels/[id]`).
-- **Manual retry** — `POST /api/labels/retry` resets `failed`/pending rows
-  with `attempts >= cap` to `pending / attempts 0`; the worker already
+- **Manual retry** — `POST /api/labels/retry` resets exhausted
+  `failed`/pending **`Gebucht`** rows (non-booked rows are never revived) with
+  `attempts >= cap` to `pending / attempts 0`, and re-points owning
+  completed or failed batches to `labeling` (like label deletion / rule apply;
+  a failed batch's stale error is cleared) so an already-observed import pill
+  resumes and the batch completes again; a batch this tab never mounted uses
+  the history row's "Fortschritt anzeigen" control. The worker already
   re-claims failed rows below the cap.
 
 ## Name validation

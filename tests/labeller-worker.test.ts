@@ -11,7 +11,11 @@ import {
 } from "@/lib/db/schema"
 import { claimLabelRows, isWorkerTicking, tick } from "@/lib/labeller/worker"
 import { computeLabelCounters } from "@/lib/import/counters"
-import { applyLabelResults, markRowsFailed } from "@/lib/labeller/service"
+import {
+  applyLabelResults,
+  completeDrainedBatches,
+  markRowsFailed,
+} from "@/lib/labeller/service"
 import { resetFailedLabels } from "@/lib/import/pipeline"
 import { getConfig, resetConfigCache } from "@/lib/config"
 import { resetWorkerConfigFailureForTest } from "@/lib/labeller/worker"
@@ -586,6 +590,28 @@ describe("tick", () => {
     expect(getBatch(batchId)!.status).toBe("completed")
   })
 
+  it("strictly advances the completion epoch on a same-ms re-completion", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"))
+    try {
+      const batchId = seedBatch("labeling")
+      db.update(importBatches)
+        .set({ completedAt: "2026-01-01T12:00:00.000Z" })
+        .where(eq(importBatches.id, batchId))
+        .run()
+
+      expect(completeDrainedBatches(5)).toBe(1)
+      const completed = getBatch(batchId)!
+      expect(completed.status).toBe("completed")
+      expect(Date.parse(completed.completedAt!)).toBe(
+        Date.parse("2026-01-01T12:00:00.001Z")
+      )
+      expect(completed.completedAt).toBe(completed.updatedAt)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("contains a sync DB error instead of rejecting", async () => {
     const batchId = seedBatch()
     seedTx(batchId)
@@ -709,6 +735,130 @@ describe("retry requeue", () => {
 
     expect(resetFailedLabels(5, userId)).toBe(0)
     expect(getTx(belowCap)!.labelStatus).toBe("failed")
+  })
+
+  it("does not revive exhausted non-booked rows", () => {
+    const batchId = seedBatch("completed")
+    seedTx(batchId, {
+      status: "Nicht gebucht",
+      labelStatus: "failed",
+      labelAttempts: 5,
+    })
+
+    expect(resetFailedLabels(5, userId)).toBe(0)
+    expect(
+      db
+        .select({ status: importBatches.status })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()?.status
+    ).toBe("completed")
+  })
+
+  it("refreshes stored counters for an already-labeling batch", () => {
+    const batchId = seedBatch("labeling")
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({
+          status: importBatches.status,
+          labelsTotal: importBatches.labelsTotal,
+          labelsDone: importBatches.labelsDone,
+          labelsFailed: importBatches.labelsFailed,
+        })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()
+    ).toEqual({
+      status: "labeling",
+      labelsTotal: 1,
+      labelsDone: 0,
+      labelsFailed: 0,
+    })
+  })
+
+  it("re-points a completed batch that owns revived rows back to labeling", () => {
+    const batchId = seedBatch("completed")
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({ status: importBatches.status })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()?.status
+    ).toBe("labeling")
+  })
+
+  it("does not re-point another user's batch through a cross-user row link", () => {
+    const otherUser = db
+      .insert(users)
+      .values({
+        issuer: "https://issuer.example.com",
+        subject: "other-user",
+        name: "Other",
+        email: "other@example.com",
+      })
+      .returning()
+      .get().id
+    const otherAccount = db
+      .insert(accounts)
+      .values({
+        userId: otherUser,
+        iban: "DE02120300000000202052",
+        name: "Other",
+      })
+      .returning()
+      .get().id
+    db.insert(importBatches)
+      .values({
+        id: "foreign-batch",
+        userId: otherUser,
+        accountId: otherAccount,
+        fileName: "foreign.csv",
+        status: "completed",
+      })
+      .run()
+    // Corrupt/hand-edited row: caller's transaction points at another user's
+    // batch. The retry revives the caller's row but must not mutate the
+    // foreign batch's status or counters.
+    seedTx("foreign-batch", {
+      labelStatus: "failed",
+      labelAttempts: 5,
+    })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({
+          status: importBatches.status,
+          labelsTotal: importBatches.labelsTotal,
+        })
+        .from(importBatches)
+        .where(eq(importBatches.id, "foreign-batch"))
+        .get()
+    ).toEqual({ status: "completed", labelsTotal: 0 })
+  })
+
+  it("re-points a failed batch and clears its stale error", () => {
+    const batchId = seedBatch("failed")
+    db.update(importBatches)
+      .set({ error: "interrupted by server restart" })
+      .where(eq(importBatches.id, batchId))
+      .run()
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({ status: importBatches.status, error: importBatches.error })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()
+    ).toEqual({ status: "labeling", error: null })
   })
 })
 

@@ -5,7 +5,6 @@ import {
   requireSession,
   unauthorized,
 } from "@/lib/auth/guard"
-import { findUserById } from "@/lib/auth/users"
 import { roleOf, type ThreadRole } from "@/lib/agent/store/thread-access"
 
 /**
@@ -32,17 +31,10 @@ export async function requireSessionGate(
   request: NextRequest,
   options: { csrf?: boolean } = {}
 ): Promise<Gate> {
+  // requireSession also rejects a dangling or recycled uid, so every store
+  // write keyed on the session uid is FK-safe and identity-consistent.
   const session = await requireSession(request)
   if (!session) return { ok: false, response: unauthorized() }
-  // The session JWT is stateless — a uid can dangle (DB wiped by the
-  // multi-user fresh-start migration, ADR-0032) while the cookie still
-  // verifies. Without this check every store write keyed on that uid
-  // dies on its FK (createThread → chat_threads.user_id → unhandled
-  // 500, the same class the imports route guards). A 401 sends
-  // apiFetch through a fresh OIDC round-trip, which re-provisions.
-  if (!findUserById(session.uid)) {
-    return { ok: false, response: unauthorized() }
-  }
   if (options.csrf !== false) {
     const csrf = assertSameOrigin(request)
     if (csrf) return { ok: false, response: csrf }

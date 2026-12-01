@@ -98,20 +98,31 @@ importing the same IBAN get fully separate accounts.
 
 One row per CSV upload; drives the progress UI.
 
-| Column                                                       | Type           | Notes                                                                                                                         |
-| ------------------------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `id`                                                         | TEXT PK        | UUID                                                                                                                          |
-| `user_id`                                                    | INTEGER FK     | owning user                                                                                                                   |
-| `file_name`                                                  | TEXT           | original upload name                                                                                                          |
-| `account_id`                                                 | INTEGER FK     | nullable until parse succeeds                                                                                                 |
-| `status`                                                     | TEXT           | state machine: `parsing → importing → labeling → completed`, plus `failed` ([ADR-0010](adr/adr-0010-single-flight-import.md)) |
-| `error`                                                      | TEXT           | failure reason                                                                                                                |
-| `snapshot_date` / `snapshot_amount_cents`                    | TEXT / INTEGER | `Kontostand` preamble line; the balance anchor ([analytics.md](analytics.md))                                                 |
-| `rows_total / rows_imported / rows_duplicate / rows_updated` | INTEGER        | import stage counters                                                                                                         |
-| `labels_total / labels_done / labels_failed`                 | INTEGER        | recorded counters — **read paths use live COUNT queries instead** ([ADR-0019](adr/adr-0019-live-batch-counters.md))           |
-| `created_at / updated_at / completed_at`                     | TEXT           |                                                                                                                               |
+| Column                                                       | Type           | Notes                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                                                         | TEXT PK        | UUID                                                                                                                                                                                                                                                                                    |
+| `user_id`                                                    | INTEGER FK     | owning user                                                                                                                                                                                                                                                                             |
+| `file_name`                                                  | TEXT           | original upload name                                                                                                                                                                                                                                                                    |
+| `account_id`                                                 | INTEGER FK     | nullable until parse succeeds                                                                                                                                                                                                                                                           |
+| `status`                                                     | TEXT           | state machine: `parsing → importing → labeling → completed`, plus `failed`; label deletion/rule apply/manual retry re-point `completed` (and retry also `failed`) back to `labeling` ([ADR-0010](adr/adr-0010-single-flight-import.md), [csv-import.md](csv-import.md#import-pipeline)) |
+| `error`                                                      | TEXT           | failure reason                                                                                                                                                                                                                                                                          |
+| `snapshot_date` / `snapshot_amount_cents`                    | TEXT / INTEGER | `Kontostand` preamble line; the balance anchor ([analytics.md](analytics.md))                                                                                                                                                                                                           |
+| `rows_total / rows_imported / rows_duplicate / rows_updated` | INTEGER        | import stage counters                                                                                                                                                                                                                                                                   |
+| `labels_total / labels_done / labels_failed`                 | INTEGER        | recorded counters — **read paths use live COUNT queries instead** ([ADR-0019](adr/adr-0019-live-batch-counters.md)); `labels_total` counts all labelable (`Gebucht`) rows the batch owns, including re-pointed updates                                                                  |
+| `created_at / updated_at / completed_at`                     | TEXT           | `completed_at` is the monotonic last-completion epoch: kept on a re-point, cleared by a failure, refreshed on the next completion                                                                                                                                                       |
 
-Index: `import_batches_status_idx` on `status`.
+Indexes: `import_batches_status_idx` on `status` (startup recovery scans
+non-user-scoped active statuses);
+`import_batches_user_created_id_idx` on `(user_id, created_at, id)` for the
+5 s import history; `import_batches_user_updated_id_idx` on
+`(user_id, updated_at, id)` for the recent terminal window; and the partial
+`import_batches_user_active_created_id_idx` on `(user_id, created_at, id)
+WHERE status IN ('parsing','importing','labeling')` for the bootstrap's active
+pick. The partial index is user-scoped and already ordered, so even the
+oldest stuck `labeling` row is one range scan with no temp B-tree; the
+terminal/history reads are sort-free too. The id column makes the
+newest-first tie-break deterministic; a `status` prefix would force a temp
+B-tree because the statuses are matched with `IN (…)`.
 
 ### `categories`
 

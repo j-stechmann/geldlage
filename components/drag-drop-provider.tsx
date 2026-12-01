@@ -3,7 +3,10 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useActiveImport } from "@/components/active-import-provider"
+import { usePanelState } from "@/components/agent/panel-state"
+import { useIsMobileViewport } from "@/hooks/use-is-mobile-viewport"
 import { apiFetch } from "@/lib/api-fetch"
+import { importErrorText } from "@/lib/import/format"
 
 interface DragDropContextValue {
   isDragging: boolean
@@ -26,6 +29,9 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
   const [isUploading, setIsUploading] = React.useState(false)
   const dragCounter = React.useRef(0)
   const { startPolling } = useActiveImport()
+  const { open: dockOpen } = usePanelState()
+  const mobile = useIsMobileViewport()
+  const indicatorObscured = mobile && dockOpen
 
   const uploadFile = React.useCallback(
     async (file: File) => {
@@ -57,12 +63,12 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
           })
         } else {
           toast.error("Import fehlgeschlagen", {
-            description: data.error ?? data.message ?? `HTTP ${res.status}`,
+            description: importErrorText(data.error ?? data.message ?? null),
           })
         }
-      } catch (err) {
+      } catch {
         toast.error("Upload fehlgeschlagen", {
-          description: (err as Error).message,
+          description: "Netzwerkfehler. Bitte erneut versuchen.",
         })
       } finally {
         setIsUploading(false)
@@ -89,9 +95,14 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
     }
     const onDrop = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes("Files")) return
+      // A component that already handled this drop (the /imports dropzone)
+      // calls preventDefault before the event bubbles here. Still reset the
+      // overlay state, but do not upload the same file a second time.
+      const alreadyHandled = e.defaultPrevented
       e.preventDefault()
       dragCounter.current = 0
       setIsDragging(false)
+      if (alreadyHandled) return
       const file = e.dataTransfer.files[0]
       if (file) void uploadFile(file)
     }
@@ -138,8 +149,18 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      {isUploading && (
-        <div className="fixed right-4 bottom-4 z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg">
+      {isUploading && !indicatorObscured && (
+        <div
+          className="fixed z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
+          style={{
+            // Top-right, below the sticky header: the bottom edge belongs to
+            // the import pill and the toast stack, and this badge must cover
+            // neither (a growing toast stack cannot be tracked by a fixed
+            // bottom offset). The dock width keeps it over the page column.
+            top: "4.5rem",
+            right: "calc(1rem + var(--agent-dock-width, 0px))",
+          }}
+        >
           Datei wird hochgeladen…
         </div>
       )}
