@@ -254,7 +254,7 @@ describe("import progress discovery", () => {
     const unknownCalls = () =>
       calls.filter((call) => call.url.includes("/api/imports/unknown")).length
     expect(unknownCalls()).toBe(1)
-    await new Promise((resolve) => setTimeout(resolve, 1100))
+    await new Promise((resolve) => setTimeout(resolve, 2100))
     expect(unknownCalls()).toBe(1)
   })
 
@@ -685,7 +685,7 @@ describe("import progress discovery", () => {
     const missingCalls = () =>
       calls.filter((call) => call.url.includes("/api/imports/missing")).length
     expect(missingCalls()).toBe(1)
-    await new Promise((resolve) => setTimeout(resolve, 1100))
+    await new Promise((resolve) => setTimeout(resolve, 2100))
     expect(missingCalls()).toBe(1)
   })
 
