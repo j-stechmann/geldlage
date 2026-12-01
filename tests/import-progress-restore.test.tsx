@@ -550,6 +550,58 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("persists a re-pointed epoch when a restored loading pill is dismissed", async () => {
+    const rePointed = batch({
+      id: "pending",
+      fileName: "pending.csv",
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", json: { batches: [rePointed] } },
+      { url: "/api/imports/pending", json: rePointed, gate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    // The history row hands its row to showBatch as a placeholder, so the
+    // pill is immediately actionable even while the query is still in flight.
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Fortschritt anzeigen: pending.csv",
+      })
+    )
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Import-Fortschritt ausblenden/,
+      })
+    )
+
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? '{"entries":[]}'
+      ) as { entries: Array<{ id: string; completedAt: string | null }> }
+      expect(store.entries.find((entry) => entry.id === rePointed.id)).toEqual({
+        id: rePointed.id,
+        completedAt: rePointed.completedAt,
+      })
+    })
+    release()
+  })
+
   it("treats a corrupt dismissal store as no dismissals", async () => {
     const active = batch()
     localStorage.setItem(DISMISSED_KEY_1, "{not json")
@@ -1428,10 +1480,25 @@ describe("import progress discovery", () => {
   })
 
   it("invalidates and refetches the import from the real labels delete flow", async () => {
-    const active = batch({ id: "batch-1", status: "labeling" })
+    // Start with a terminal first response so the query stops polling; only
+    // the labels page's invalidation can produce the second (labeling) call.
+    const snapshot = batch({ id: "batch-1", status: "labeling" })
+    const terminal = batch({
+      id: "batch-1",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const rePointed = batch({
+      id: "batch-1",
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
     const { calls } = stubFetch([
-      { url: "/api/imports/current", json: discovery({ active }) },
-      { url: "/api/imports/batch-1", json: active },
+      { url: "/api/imports/current", json: discovery({ active: snapshot }) },
+      { url: "/api/imports/batch-1", json: terminal, once: true },
+      { url: "/api/imports/batch-1", json: rePointed },
       {
         url: "/api/labels",
         json: {
@@ -1452,7 +1519,7 @@ describe("import progress discovery", () => {
     const batchCalls = () =>
       calls.filter((call) => call.url.includes("/api/imports/batch-1")).length
 
-    renderWithQuery(
+    const { queryClient } = renderWithQuery(
       createElement(
         ActiveImportProvider,
         null,
@@ -1461,7 +1528,13 @@ describe("import progress discovery", () => {
       )
     )
 
-    await waitFor(() => expect(batchCalls()).toBe(1))
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import", "batch-1"])).toMatchObject({
+        status: "completed",
+      })
+    )
+    expect(batchCalls()).toBe(1)
+
     fireEvent.click(
       await screen.findByRole("button", { name: "Label Miete löschen" })
     )
@@ -1470,6 +1543,9 @@ describe("import progress discovery", () => {
     // invalidateAll(["import"]/["imports"]) must refetch the stopped terminal
     // query from the labels page itself, not only from a manual test call.
     await waitFor(() => expect(batchCalls()).toBeGreaterThan(1))
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
   })
 
   it("hides a stale discovered snapshot behind a newer persisted dismissal", async () => {
@@ -1782,6 +1858,75 @@ describe("import progress discovery", () => {
     expect(screen.queryByText("local.csv")).not.toBeInTheDocument()
   })
 
+  it("focuses main after hiding a terminal hint with no restore row", async () => {
+    const completed = batch({ status: "completed" })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling(completed.id) },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: `/api/imports/${completed.id}`, json: completed },
+    ])
+
+    renderWithQuery(
+      createElement(
+        "main",
+        { tabIndex: -1 },
+        createElement(
+          ActiveImportProvider,
+          null,
+          createElement(Starter),
+          createElement(ImportProgressPill)
+        )
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Import-Hinweis ausblenden",
+      })
+    )
+
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"))
+  })
+
+  it("focuses main after hiding an active pill outside the imports page", async () => {
+    const active = batch()
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: `/api/imports/${active.id}`, json: active },
+    ])
+
+    renderWithQuery(
+      createElement(
+        "main",
+        { tabIndex: -1 },
+        createElement(
+          ActiveImportProvider,
+          null,
+          createElement(ImportProgressPill)
+        )
+      )
+    )
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Import-Fortschritt ausblenden/,
+      })
+    )
+
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("MAIN"))
+  })
+
   it("dismisses through the pill's actual close button and persists it", async () => {
     const active = batch()
 
@@ -1998,6 +2143,55 @@ describe("import progress discovery", () => {
     // batch; a stale persisted-dismissal memo must not hide it again.
     fireEvent.click(screen.getByText("dismiss"))
     expect(await screen.findByText("umsatz.csv")).toBeInTheDocument()
+  })
+
+  it("re-shows a batch even when its persisted dismissal cannot be removed", async () => {
+    const active = batch()
+    const local = readableButUnwritableStorage({
+      [DISMISSED_KEY_1]: JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      }),
+    })
+    vi.stubGlobal("localStorage", local.storage)
+    vi.stubGlobal("sessionStorage", throwingStorage())
+
+    function Show() {
+      const { showBatch } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => showBatch(active.id) },
+        "show"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Show),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "show" })).toBeInTheDocument()
+    )
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText("show"))
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    // The entry stayed behind because neither storage accepted the write;
+    // the session-level show still wins.
+    expect(local.map.has(DISMISSED_KEY_1)).toBe(true)
   })
 
   it("shows a dismissed batch again via showBatch", async () => {

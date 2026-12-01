@@ -324,7 +324,10 @@ function HistoryTable() {
                         size="sm"
                         aria-label={`Fortschritt anzeigen: ${b.fileName}`}
                         onClick={() => {
-                          showBatch(b.id)
+                          // Hand the row over as a placeholder: the pill shows
+                          // immediately and records the run's real completedAt
+                          // epoch if dismissed before the query resolves.
+                          showBatch(b.id, b)
                           requestAnimationFrame(() => {
                             document
                               .getElementById("import-progress-pill")

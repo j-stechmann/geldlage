@@ -70,7 +70,8 @@ export default function RootLayout({
                   clear of the fixed pill. Without a pill the variable is
                   unset and this stays the normal py-6. */}
               <main
-                className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6"
+                tabIndex={-1}
+                className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6 focus:outline-none"
                 style={{
                   paddingBottom:
                     "calc(1.5rem + var(--import-pill-height, 0px))",

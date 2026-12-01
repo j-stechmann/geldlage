@@ -57,9 +57,12 @@ problem is discovery, not progress transport.
      newest 50 entries. The imports history row for an active batch that is
      not already visible offers a **"Fortschritt anzeigen"** control that
      removes the persisted entry (and the in-memory dismissal), focuses the
-     pill, and re-opens it. The active control is a minimize (minus) button
-     that confirms "Import läuft weiter"; only a terminal/unknown-status hint
-     uses the close X. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
+     pill, and re-opens it (the history row itself is passed as placeholder
+     data, so the pill is immediately usable and a dismissal records the run's
+     real epoch). The active control is a minimize (minus) button that confirms
+     "Import läuft weiter"; only a terminal/unknown-status hint uses the close
+     X. Hiding moves focus to the history restore control when present, else
+     to the main landmark, never `<body>`. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
      persisted epoch as covering the same or an older snapshot, and only a
      higher live epoch as a new run, so a stale tab cannot resurrect a batch
      another tab already dismissed for a newer run (an explicit "Fortschritt

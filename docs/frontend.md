@@ -385,9 +385,11 @@ load while it is inside the window. An active batch is shown immediately
 through the `["import", id]` query placeholder and the 1 Hz poll resumes, so a
 reload or freshly opened tab re-shows the pill (a stuck `labeling` batch keeps
 doing so until the worker drains it or the pill is dismissed). A locally
-started batch or a history restore whose row is still loading shows a
-dismissible loading pill, and a discovered row that 404s drops out of the
-active state instead of leaving an invisible pill (and toast offset) behind.
+started batch whose row is still loading shows a dismissible loading pill; a
+history restore instead hands its row to `showBatch` as placeholder
+data, so the pill is immediately usable and a dismissal records the run's real
+`completedAt` epoch. A discovered row that 404s drops out of the active state
+instead of leaving an invisible pill (and toast offset) behind.
 On a browser that
 already has an acknowledgment store, every outcome it has not acknowledged is
 announced once, oldest first, with the normal completion/failure toast —
@@ -489,7 +491,9 @@ twice). Both progress bars have accessible names, the dismiss control is
 labeled (an active batch's label includes "Import läuft weiter") and is 32px
 instead of the old 24px target. Each history-row restore button names the
 batch file it re-opens, focuses the restored pill, and hiding the pill moves
-focus to that restore control when the imports row is on screen. The pill sits
+focus to that restore control when the imports row is on screen, otherwise to
+the `<main>` landmark (the dismiss control never strands focus on `<body>`).
+The pill sits
 at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
 (`z-50`), above page content. On desktop it centers over the page column, not
 the viewport: the dock publishes its rendered width as `--agent-dock-width`

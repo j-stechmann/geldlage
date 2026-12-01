@@ -122,12 +122,15 @@ error keeping the last good local row, a corrupt dismissal store being treated
 as empty, a terminal-card dismissal not persisting across a re-point, a
 re-pointed terminal batch resuming its poll after an `["import"]`
 invalidation, the file-specific accessible name of the history restore
-control and that clicking it re-opens the pill, a dismissible loading pill and
-a discovered row that 404s, cross-tab read semantics (a newer persisted
+control and that clicking it re-opens the pill (with the row as placeholder),
+focus on show and the main-landmark fallback on hide, a dismissible loading
+pill and a discovered row that 404s, cross-tab read semantics (a newer persisted
 epoch/marker covers a stale snapshot while a higher live epoch shows), and the
 extracted browser store's newer-marker merge, duplicate-id dedupe and bounded
 acknowledgment/dismissal trim. The format tests also pin the German mapping of
-the known parser/upload/job messages and the generic fallback.
+the known parser/upload/job messages and the generic fallback. A boundary test
+asserts that no `use client` module imports the server-only
+`lib/auth/import-storage-namespace.ts` (Node crypto).
 
 ### DOM tests (jsdom)
 

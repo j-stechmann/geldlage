@@ -36,7 +36,12 @@ interface ActiveImportContextValue {
   activeBatchId: string | null
   batch: ImportBatchRow | null
   startPolling: (batchId: string) => void
-  showBatch: (batchId: string) => void
+  /**
+   * Show a known active row. Pass the row when it is already available (the
+   * imports history) so the pill renders immediately and a dismissal records
+   * the run's real `completedAt` epoch instead of a placeholder `null`.
+   */
+  showBatch: (batchId: string, placeholder?: ImportBatchRow) => void
   clearActive: () => void
 }
 
@@ -172,10 +177,25 @@ export function ActiveImportProvider({
   const [observedManualIds, setObservedManualIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
+  /** Known rows supplied by a history restore, used as query placeholders. */
+  const [manualPlaceholders, setManualPlaceholders] = React.useState<
+    ReadonlyMap<string, ImportBatchRow>
+  >(() => new Map())
   const [dismissedBatchIds, setDismissedBatchIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
   const dismissedRef = React.useRef<Set<string>>(new Set())
+  /**
+   * Explicit re-shows for this tab session. A persisted dismissal that cannot
+   * be removed (both storages readable-but-unwritable) must not defeat the
+   * history row's "Fortschritt anzeigen"; the in-memory show wins for the
+   * session, exactly like an in-memory dismissal does. The rendered copy is
+   * state; the ref is the mutation source in the handlers.
+   */
+  const [shownBatchIds, setShownBatchIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const shownBatchIdsRef = React.useRef<Set<string>>(new Set())
   /** Active dismissals recorded before discovery resolved their namespace. */
   const pendingDismissalsRef = React.useRef<DismissedEntry[]>([])
   /** Un-dismissals recorded before discovery resolved their namespace. */
@@ -193,6 +213,7 @@ export function ActiveImportProvider({
     (items: Array<ImportBatchRow | string | null>) => {
       const added: DismissedEntry[] = []
       let changed = false
+      let shownChanged = false
       for (const item of items) {
         if (item === null) continue
         const id = typeof item === "string" ? item : item.id
@@ -200,6 +221,7 @@ export function ActiveImportProvider({
         dismissedRef.current.add(id)
         // The latest action wins: a dismissal after a queued re-show must not
         // be undone by the discovery flush.
+        if (shownBatchIdsRef.current.delete(id)) shownChanged = true
         pendingShownRef.current.delete(id)
         changed = true
         if (typeof item === "string") {
@@ -214,6 +236,7 @@ export function ActiveImportProvider({
       }
       if (!changed) return
       setDismissedBatchIds(new Set(dismissedRef.current))
+      if (shownChanged) setShownBatchIds(new Set(shownBatchIdsRef.current))
       if (added.length === 0) return
       const storageId = storageIdRef.current
       if (storageId !== null) {
@@ -368,7 +391,7 @@ export function ActiveImportProvider({
         batchId,
         batchId === discoveredActiveId
           ? (discoveredActive ?? undefined)
-          : undefined
+          : manualPlaceholders.get(batchId)
       )
     ),
   })
@@ -407,6 +430,7 @@ export function ActiveImportProvider({
     manualBatchId === null ? null : (batchById.get(manualBatchId) ?? null)
   const manualDismissed =
     manualBatchId !== null &&
+    !shownBatchIds.has(manualBatchId) &&
     (dismissedBatchIds.has(manualBatchId) ||
       (manualBatch !== null &&
         isDismissedByEntry(persistedDismissals, manualBatch)))
@@ -425,6 +449,7 @@ export function ActiveImportProvider({
     discoveredQuery !== undefined && discoveredQuery.data === null
   const discoveredDismissed =
     liveDiscovered !== null &&
+    !shownBatchIds.has(liveDiscovered.id) &&
     (dismissedBatchIds.has(liveDiscovered.id) ||
       isDismissedByEntry(persistedDismissals, liveDiscovered))
   const visibleDiscoveredId =
@@ -504,12 +529,22 @@ export function ActiveImportProvider({
   }, [])
 
   const showBatch = React.useCallback(
-    (batchId: string) => {
+    (batchId: string, placeholder?: ImportBatchRow) => {
       dismissedRef.current.delete(batchId)
+      shownBatchIdsRef.current.add(batchId)
+      if (placeholder) {
+        setManualPlaceholders((prev) => {
+          if (prev.get(batchId) === placeholder) return prev
+          const next = new Map(prev)
+          next.set(batchId, placeholder)
+          return next
+        })
+      }
       pendingDismissalsRef.current = pendingDismissalsRef.current.filter(
         (entry) => entry.id !== batchId
       )
       setDismissedBatchIds(new Set(dismissedRef.current))
+      setShownBatchIds(new Set(shownBatchIdsRef.current))
       const storageId = storageIdRef.current
       if (storageId !== null) {
         removeDismissed(storageId, batchId)
@@ -523,10 +558,19 @@ export function ActiveImportProvider({
 
   const clearActive = React.useCallback(() => {
     // Hide exactly the batch being dismissed. A tab-wide flag would also hide
-    // a different discovered import that is still running. Pass the loaded
-    // row when available so an active dismissal records its completion epoch.
+    // a different discovered import that is still running. Pass a known row
+    // (the live query, the discovery payload, or a history-restore placeholder)
+    // so an active dismissal records the run's real completion epoch instead
+    // of a `null` that would resurface a re-pointed run after a reload.
+    const knownBatch =
+      batch ??
+      (activeBatchId === null
+        ? null
+        : activeBatchId === discoveredActiveId
+          ? discoveredActive
+          : (manualPlaceholders.get(activeBatchId) ?? null))
     const toDismiss: Array<ImportBatchRow | string | null> = [
-      batch ?? activeBatchId,
+      knownBatch ?? activeBatchId,
     ]
     // If discovery already saw the discovered batch finish while a local batch
     // owned the pill, do not resurrect its terminal card. If it finishes later,
@@ -542,8 +586,10 @@ export function ActiveImportProvider({
     activeBatchId,
     batch,
     batchById,
+    discoveredActive,
     discoveredActiveId,
     dismissBatches,
+    manualPlaceholders,
     visibleManualId,
   ])
 

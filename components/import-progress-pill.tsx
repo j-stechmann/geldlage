@@ -103,9 +103,19 @@ export function ImportProgressPill() {
       })
     }
     clearActive()
-    if (!id || typeof requestAnimationFrame === "undefined") return
+    if (typeof requestAnimationFrame === "undefined") return
     requestAnimationFrame(() => {
-      document.getElementById(`import-restore-${id}`)?.focus()
+      // Prefer the history row's restore control; it only exists for an
+      // active, non-visible row on the imports page. A terminal hint or any
+      // other route falls back to the main landmark instead of <body>.
+      const restore = id
+        ? document.getElementById(`import-restore-${id}`)
+        : null
+      if (restore) {
+        restore.focus()
+        return
+      }
+      document.querySelector<HTMLElement>("main")?.focus()
     })
   }
 
