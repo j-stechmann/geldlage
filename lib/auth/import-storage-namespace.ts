@@ -17,8 +17,11 @@ import type { SessionClaims } from "@/lib/auth/session"
 export function importStorageNamespace(
   session: Pick<SessionClaims, "iss" | "sub">
 ): string {
+  // JSON encodes the pair unambiguously: concatenating with a delimiter would
+  // let issuer/subject values containing that delimiter (subjects are opaque
+  // provider strings, not URLs) alias two identities onto one namespace.
   return createHash("sha256")
-    .update(`${session.iss}\n${session.sub}`)
+    .update(JSON.stringify([session.iss, session.sub]))
     .digest("hex")
     .slice(0, 32)
 }

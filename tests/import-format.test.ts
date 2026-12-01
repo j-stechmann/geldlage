@@ -112,6 +112,62 @@ describe("importErrorText", () => {
     )
   })
 
+  it("maps every persisted parser/upload/job message the app can emit", () => {
+    // Keep this table in step with the throw sites in lib/csv/parser.ts,
+    // lib/import/pipeline.ts and app/api/imports/route.ts: a reworded server
+    // message would otherwise fall through to the generic sentence.
+    const cases: Array<[string, string]> = [
+      [
+        "missing preamble: no account row before header",
+        "Die CSV-Datei enthält keine Kontozeile.",
+      ],
+      [
+        "preamble row 1: missing account name",
+        "In der Kontozeile fehlt der Kontoname.",
+      ],
+      [
+        'preamble row 1: invalid or missing account IBAN "DE-"',
+        "Die IBAN in der Kontozeile ist ungültig oder fehlt.",
+      ],
+      [
+        'cannot parse Kontostand date from "Kontostand vom 31.13.2026"',
+        "Das Datum des Kontostands ist ungültig.",
+      ],
+      ["Kontostand row has no amount", "Beim Kontostand fehlt der Betrag."],
+      [
+        'header row not found: no cell equals "Buchungsdatum"',
+        "In der CSV-Datei wurde keine DKB-Kopfzeile gefunden.",
+      ],
+      [
+        "CSV syntax error: Invalid Closing Quote at line 3",
+        "Die CSV-Datei ist syntaktisch fehlerhaft.",
+      ],
+      [
+        'missing column "Betrag (€)" in header row',
+        "In der Kopfzeile fehlt die Spalte „Betrag (€)“.",
+      ],
+      [
+        "row 5: Ausgang but amount is positive (100)",
+        "Zeile 5: Das Vorzeichen des Betrags passt nicht zum Umsatztyp.",
+      ],
+      [
+        'row 5: invalid Umsatztyp "Foo" (expected Ausgang|Eingang)',
+        "Zeile 5 enthält einen ungültigen Wert.",
+      ],
+      [
+        "dedupe invariant violated: imported(1) + duplicates(2) !== total(4)",
+        "Beim Import ist ein interner Fehler aufgetreten.",
+      ],
+      ["no file provided (field name: 'file')", "Keine Datei ausgewählt."],
+      ["failed to inspect file", "Die Datei konnte nicht geprüft werden."],
+      ["import_in_progress", "Es läuft bereits ein Import."],
+    ]
+
+    for (const [message, expected] of cases) {
+      expect(importErrorText(message)).toBe(expected)
+    }
+  })
+
   it("falls back generically for unknown messages and a missing error", () => {
     // Prototype keys are ordinary unknown messages, not Map lookups.
     expect(importErrorText("constructor")).toBe(

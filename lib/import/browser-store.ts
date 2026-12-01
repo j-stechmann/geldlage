@@ -327,6 +327,7 @@ function trimDismissedEntries(
   entries: DismissedEntry[],
   limit = MAX_TRACKED_DISMISSALS
 ): DismissedEntry[] {
+  if (limit <= 0) return []
   // Real completion epochs have priority over never-completed (`null`)
   // loading dismissals, so a pile of first-run dismissals cannot evict a run
   // that completed at a real epoch. Keep one null slot when any exist (an
@@ -345,9 +346,14 @@ function trimDismissedEntries(
     a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
   )
   const reservedNull = nulls.length > 0 ? 1 : 0
-  const keepCompleted = completed.slice(-Math.max(0, limit - reservedNull))
-  const keepNullCount = Math.min(nulls.length, limit - keepCompleted.length)
-  const keptNulls = nulls.slice(-keepNullCount)
+  const completedSlots = limit - reservedNull
+  // `slice(-0)` returns the whole array, so a zero slot budget needs its own
+  // branch: a partial trim (e.g. one reserved null slot plus no room left for
+  // completed entries) must not keep every completed entry past the bound.
+  const keepCompleted =
+    completedSlots === 0 ? [] : completed.slice(-completedSlots)
+  const nullSlots = limit - keepCompleted.length
+  const keptNulls = nullSlots === 0 ? [] : nulls.slice(-nullSlots)
   return [...keptNulls, ...keepCompleted.map(({ entry }) => entry)]
 }
 
@@ -526,8 +532,8 @@ function trimBatches(batches: Record<string, string>): AckStore {
   return { version: ACK_STORE_VERSION, batches: next }
 }
 
-/** Timestamp part of a `${status}:${updatedAt}` marker. */
-function markerTime(marker: string): string {
+/** ISO-timestamp part of a `${status}:${updatedAt}` marker (sorts lexically). */
+export function markerTime(marker: string): string {
   const separator = marker.indexOf(":")
   return separator === -1 ? "" : marker.slice(separator + 1)
 }
@@ -649,18 +655,24 @@ export function removeAcknowledged(
   storageId: string,
   id: string,
   suppressedAt: string
-) {
+): AckStore | null {
   const key = ackStorageKey(storageId)
+  const effective: AckStore[] = []
   for (const area of ["local", "session"] as const) {
     const store = parseAckStore(readRaw(area, key))
-    const marker = store?.batches[id]
-    if (!store || marker === undefined) continue
-    // Another tab may have advanced this batch to a newer completion since
-    // the first-visit snapshot; never delete that newer marker.
-    if (markerTime(marker) > suppressedAt) continue
-    delete store.batches[id]
-    writeRaw(area, key, JSON.stringify({ ...store, savedAt: Date.now() }))
+    if (!store) continue
+    const marker = store.batches[id]
+    if (marker !== undefined && markerTime(marker) <= suppressedAt) {
+      delete store.batches[id]
+      writeRaw(area, key, JSON.stringify({ ...store, savedAt: Date.now() }))
+    }
+    // Return the state the caller should see even when a quota-frozen copy
+    // refused the write: the marker we meant to drop must not be resurrected
+    // by the next merge with that stale copy.
+    effective.push(store)
   }
+  if (effective.length === 0) return null
+  return effective.reduce((merged, store) => mergeAckStores(merged, store))
 }
 
 /**

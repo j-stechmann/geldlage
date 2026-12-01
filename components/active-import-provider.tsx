@@ -20,6 +20,7 @@ import {
   emptyAckStore,
   isAcknowledged,
   isDismissedByEntry,
+  markerTime,
   mergeAckStores,
   readAckStore,
   readDismissed,
@@ -79,6 +80,27 @@ function compareOutcomes(
   return 0
 }
 
+/**
+ * Drop markers this tab deliberately un-acknowledged for a delayed local 202
+ * when a re-read merges a quota-frozen copy back in. Only markers at or before
+ * the suppression floor are dropped; a newer marker another tab wrote still
+ * wins.
+ */
+function dropUnacknowledged(
+  store: AckStore,
+  floors: Map<string, string>
+): AckStore {
+  if (floors.size === 0) return store
+  let batches: Record<string, string> | null = null
+  for (const [id, floor] of floors) {
+    const marker = store.batches[id]
+    if (marker === undefined || markerTime(marker) > floor) continue
+    batches ??= { ...store.batches }
+    delete batches[id]
+  }
+  return batches === null ? store : { ...store, batches }
+}
+
 function announceTerminalBatch(
   batch: ImportBatchRow,
   queryClient: QueryClient,
@@ -87,7 +109,8 @@ function announceTerminalBatch(
     current: Pick<ImportBatchRow, "id" | "updatedAt"> | null
   },
   storageId: string | null,
-  recompleted = false
+  recompleted = false,
+  locallyUnacknowledged?: Map<string, string>
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
@@ -98,6 +121,14 @@ function announceTerminalBatch(
     if (stored) {
       ackStoreRef.current = mergeAckStores(ackStoreRef.current, stored)
     }
+  }
+  if (locallyUnacknowledged) {
+    // The re-read above may have merged a quota-frozen copy that still holds
+    // the marker this tab dropped for its own delayed upload.
+    ackStoreRef.current = dropUnacknowledged(
+      ackStoreRef.current,
+      locallyUnacknowledged
+    )
   }
   // Track the newest terminal outcome this tab has observed, even one that is
   // already acknowledged: a first visit compares against it so a live
@@ -166,6 +197,7 @@ function announceTerminalBatch(
   const next = withAcknowledged(ackStoreRef.current, batch)
   ackStoreRef.current = next
   if (storageId !== null) writeAckStore(storageId, next)
+  locallyUnacknowledged?.delete(batch.id)
 }
 
 function importBatchQuery(
@@ -246,6 +278,13 @@ export function ActiveImportProvider({
   const firstVisitSuppressedIdsRef = React.useRef<Map<string, string>>(
     new Map()
   )
+  /**
+   * Suppression-floor timestamps for local uploads whose stale persisted ack
+   * this tab dropped for a delayed 202. Every later merge re-reads storage, so
+   * the floor keeps a quota-frozen copy from merging that marker back and
+   * swallowing the toast; a genuinely newer marker wins and stays.
+   */
+  const locallyUnacknowledgedRef = React.useRef<Map<string, string>>(new Map())
   /** Newest terminal outcome observed in this tab (acked or not). */
   const newestOutcomeRef = React.useRef<Pick<
     ImportBatchRow,
@@ -369,7 +408,10 @@ export function ActiveImportProvider({
     // those in-memory acks survive a reload.
     const stored = readAckStore(storageId)
     const firstVisit = stored === null
-    const store = mergeAckStores(stored ?? emptyAckStore(), ackStoreRef.current)
+    const store = dropUnacknowledged(
+      mergeAckStores(stored ?? emptyAckStore(), ackStoreRef.current),
+      locallyUnacknowledgedRef.current
+    )
     ackStoreRef.current = store
     // Writing here (even when the window is empty) marks this browser as
     // initialized, so a completion that lands before the next load is replayed
@@ -420,10 +462,13 @@ export function ActiveImportProvider({
             queryClient,
             ackStoreRef,
             newestOutcomeRef,
-            storageId
+            storageId,
+            false,
+            locallyUnacknowledgedRef.current
           )
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
+          locallyUnacknowledgedRef.current.delete(terminal.id)
           if (firstVisit) {
             firstVisitSuppressedIdsRef.current.set(
               terminal.id,
@@ -442,7 +487,9 @@ export function ActiveImportProvider({
         queryClient,
         ackStoreRef,
         newestOutcomeRef,
-        storageId
+        storageId,
+        false,
+        locallyUnacknowledgedRef.current
       )
     }
   }, [
@@ -576,7 +623,8 @@ export function ActiveImportProvider({
           ackStoreRef,
           newestOutcomeRef,
           storageIdRef.current,
-          recompleted
+          recompleted,
+          locallyUnacknowledgedRef.current
         )
         // A local batch currently owns the pill, so the discovered batch's
         // terminal card must not pop back after the local pill is dismissed.
@@ -619,13 +667,14 @@ export function ActiveImportProvider({
     const suppressedAt = firstVisitSuppressedIdsRef.current.get(batchId)
     if (suppressedAt !== undefined) {
       firstVisitSuppressedIdsRef.current.delete(batchId)
+      locallyUnacknowledgedRef.current.set(batchId, suppressedAt)
       delete ackStoreRef.current.batches[batchId]
       const storageId = storageIdRef.current
       if (storageId !== null) {
-        removeAcknowledged(storageId, batchId, suppressedAt)
-        // Another tab may have advanced this batch while the 202 was in
-        // flight; merge its newer marker back instead of replaying.
-        const stored = readAckStore(storageId)
+        // `removeAcknowledged` returns the effective merged store (the marker
+        // is logically gone even if a quota-frozen copy kept it), so merging
+        // that back must not re-read the stale copy.
+        const stored = removeAcknowledged(storageId, batchId, suppressedAt)
         if (stored) {
           ackStoreRef.current = mergeAckStores(ackStoreRef.current, stored)
         }

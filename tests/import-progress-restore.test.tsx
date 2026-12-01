@@ -1426,6 +1426,61 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
   })
 
+  it("announces a delayed local 202 when the local ack copy is quota-frozen", async () => {
+    const success = vi.spyOn(toast, "success")
+    const local = batch({ id: "local", status: "completed" })
+    let releaseLocal!: () => void
+    const localGate = new Promise<void>((resolve) => {
+      releaseLocal = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [local] }),
+      },
+      { url: "/api/imports/local", json: local, gate: localGate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    // First visit silently acks the snapshot outcome as history...
+    await waitFor(() =>
+      expect(storedAcks()?.batches[local.id]).toBe(marker(local))
+    )
+    // ...then localStorage hits its quota, so the local copy still carries the
+    // marker and cannot accept the removal; only sessionStorage can. The
+    // stale local marker must not resurrect the ack and suppress the toast.
+    const frozen = localStorage.getItem(ACK_KEY_1)
+    expect(frozen).not.toBeNull()
+    vi.stubGlobal(
+      "localStorage",
+      readableButUnwritableStorage({
+        [ACK_KEY_1]: frozen ?? "",
+      }).storage
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    releaseLocal()
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+  })
+
   it("does not delete another tab's newer ack for a delayed local 202", async () => {
     const success = vi.spyOn(toast, "success")
     const snapshot = batch({ id: "local", status: "completed" })
@@ -4961,6 +5016,32 @@ describe("import browser store", () => {
     expect(entries.map((entry) => entry.id)).toEqual(
       expect.arrayContaining(["run-1", "run-2"])
     )
+  })
+
+  it("bounds a partial dismissal trim that reserves the null slot", () => {
+    for (let i = 0; i < 25; i++) {
+      writeDismissed(STORAGE_ID_1, [
+        {
+          id: `old-${i}`,
+          completedAt: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString(),
+        },
+      ])
+    }
+    writeDismissed(STORAGE_ID_1, [{ id: "old-null", completedAt: null }])
+    // 49 new entries leave exactly one slot for the old union; the reserved
+    // null slot must not turn the zero-budget completed slice into "keep all".
+    writeDismissed(
+      STORAGE_ID_1,
+      Array.from({ length: 49 }, (_, i) => ({
+        id: `new-${i}`,
+        completedAt: new Date(Date.UTC(2026, 0, 2, 10, i)).toISOString(),
+      }))
+    )
+
+    const entries = readDismissed(STORAGE_ID_1) ?? []
+    expect(entries).toHaveLength(50)
+    expect(entries.map((entry) => entry.id)).toContain("old-null")
+    expect(entries.map((entry) => entry.id)).toContain("new-48")
   })
 
   it("does not evict an unrelated dismissal when re-dismissing an existing id", () => {

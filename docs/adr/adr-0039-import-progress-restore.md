@@ -51,7 +51,10 @@ problem is discovery, not progress transport.
      `sessionStorage`; both copies carry `savedAt`. Acknowledgment reads merge
      both copies (newest marker per batch), so private mode or a quota-blocked
      copy cannot hide a marker the other copy still has.
-   - `geldlage.import.dismissed.<storageId>` — `{version: 1, savedAt, entries}`.
+   - `geldlage.import.dismissed.<storageId>` —
+     `{version: 1, savedAt, entries, entryAt}`, where `entries` is the batch
+     id + completion epoch and `entryAt` is the time of the last explicit
+     dismissal write per id.
      An **active** dismissal stores the batch's `completedAt` epoch; the pill
      stays hidden across reloads and stage transitions while that epoch is
      unchanged. `completedAt` is the last completion epoch: a re-point keeps
@@ -80,7 +83,17 @@ problem is discovery, not progress transport.
      epochs; reads treat a persisted epoch as covering the same or an older
      snapshot, and only a higher live epoch as a new run, so a stale tab
      cannot resurrect a batch dismissed for a newer run (an explicit
-     "Fortschritt anzeigen" still clears it).
+     "Fortschritt anzeigen" still clears it). Each entry's `entryAt` makes the
+     last explicit action win when a queued show flushes after another tab's
+     later dismissal. An explicit show also records a tombstone in
+     `geldlage.import.dismissed-removed.<storageId>`
+     (`{version: 1, savedAt, ids}`, where `ids` maps batch id to removal time
+     and the newest 50 are kept) so a quota-frozen copy that never accepted the
+     removal cannot resurrect the entry on a later union while that tombstone
+     stays readable in either copy; a later explicit dismissal clears that
+     id's tombstone. A `null` (never
+     completed) dismissal reserves one of the 50 slots so a pile of completed
+     runs cannot evict an active first import.
 
 3. **Announcement policy.** A browser with an existing ack store announces
    every unacknowledged outcome in the window, oldest first; toasts for outcomes

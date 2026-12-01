@@ -458,6 +458,15 @@ browser can replay an outcome or resurface a dismissal older than those caps.
 Reads treat a marker/epoch at the same or a newer timestamp as covering an
 older snapshot and only a higher run epoch as new; an explicit "Fortschritt
 anzeigen" clears the entry for both tabs when both copies are writable.
+A show also writes a per-id tombstone to
+`geldlage.import.dismissed-removed.<storageId>` (`{version: 1, savedAt, ids}`,
+where `ids` maps batch id to removal time and the newest 50 are kept), so a
+copy that never accepted the removal cannot resurrect the
+entry on a later union while that tombstone remains readable in either copy;
+the dismissal store additionally keeps a per-id
+`entryAt` write time, so a later explicit dismissal wins over a show that was
+queued before it and flushed afterwards. A never-completed dismissal keeps one
+reserved slot so it cannot be evicted by a pile of completed runs.
 
 Deleting a label or applying a label rule re-points owning completed batches
 to `labeling`; the labels page invalidates the `["import"]`/`["imports"]`

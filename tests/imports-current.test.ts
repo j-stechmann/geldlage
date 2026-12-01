@@ -448,6 +448,11 @@ describe("GET /api/imports/current", () => {
     expect(
       importStorageNamespace({ iss: TEST_ISSUER, sub: "other-subject" })
     ).not.toBe(storageIdA)
+    // The pair is encoded unambiguously, so an issuer/subject that swallows a
+    // delimiter-like character cannot alias another identity's namespace.
+    expect(importStorageNamespace({ iss: "https://a\nb", sub: "c" })).not.toBe(
+      importStorageNamespace({ iss: "https://a", sub: "b\nc" })
+    )
     expect(storageIdA).toMatch(/^[0-9a-f]{32}$/)
   })
 
