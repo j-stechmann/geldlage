@@ -107,6 +107,13 @@ export interface DismissedEntry {
 interface DismissedStore {
   version: number
   entries: DismissedEntry[]
+  /** Per-id time of the last explicit dismissal write (tombstone precedence). */
+  entryAt?: Record<string, number>
+}
+
+interface DismissedState {
+  entries: DismissedEntry[]
+  entryAt: Record<string, number>
 }
 
 const DISMISSED_STORE_VERSION = 1
@@ -174,17 +181,29 @@ function writeRemoved(storageId: string, ids: Record<string, number>) {
   )
 }
 
-function parseDismissed(raw: string | null): DismissedEntry[] | null {
+function parseDismissedState(raw: string | null): DismissedState | null {
   if (!raw) return null
   try {
     const value = JSON.parse(raw) as unknown
     if (!value || typeof value !== "object" || Array.isArray(value)) return null
-    const store = value as { version?: unknown; entries?: unknown }
+    const store = value as {
+      version?: unknown
+      entries?: unknown
+      entryAt?: unknown
+    }
     if (
       store.version !== DISMISSED_STORE_VERSION ||
       !Array.isArray(store.entries)
     ) {
       return null
+    }
+    const entryAt: Record<string, number> = {}
+    if (store.entryAt && typeof store.entryAt === "object") {
+      for (const [id, at] of Object.entries(
+        store.entryAt as Record<string, unknown>
+      )) {
+        if (typeof at === "number" && Number.isFinite(at)) entryAt[id] = at
+      }
     }
     // Dedupe by id, keeping the highest epoch: a corrupt/hand-edited store
     // must not shadow a newer dismissal with an older duplicate entry.
@@ -215,7 +234,7 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
         byId.set(id, entry)
       }
     }
-    return [...byId.values()]
+    return { entries: [...byId.values()], entryAt }
   } catch {
     return null
   }
@@ -228,21 +247,22 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
   const key = dismissedStorageKey(storageId)
   const localRaw = readRaw("local", key)
   const sessionRaw = readRaw("session", key)
-  const local = parseDismissed(localRaw)
-  const session = parseDismissed(sessionRaw)
+  const local = parseDismissedState(localRaw)
+  const session = parseDismissedState(sessionRaw)
   const useSession =
     session !== null &&
     (local === null || storedAt(sessionRaw) > storedAt(localRaw))
-  const entries = useSession ? session : local
-  if (entries === null) return null
+  const state = useSession ? session : local
+  if (state === null) return null
   // A tombstone from an explicit "Fortschritt anzeigen" wins over a stale
-  // entry another quota-frozen copy never removed — unless this copy was
-  // written *after* the removal (a later explicit re-dismissal of the same
-  // batch). The tombstone-clear write can fail on the frozen copy.
+  // entry another quota-frozen copy never removed — unless *that entry* was
+  // dismissed again after the removal (per-id entryAt, not the store-wide
+  // savedAt, which a later unrelated write also advances).
   const removed = readRemoved(storageId)
-  const savedAt = storedAt(useSession ? sessionRaw : localRaw)
-  return entries.filter(
-    (entry) => removed[entry.id] === undefined || savedAt >= removed[entry.id]
+  return state.entries.filter(
+    (entry) =>
+      removed[entry.id] === undefined ||
+      (state.entryAt[entry.id] ?? 0) >= removed[entry.id]
   )
 }
 
@@ -251,28 +271,29 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
  * (quota-frozen write) while another exists only in the newer one, so merging
  * before writing must not drop either set.
  */
-function readDismissedCopies(storageId: string): DismissedEntry[][] {
+function readDismissedCopies(storageId: string): DismissedState[] {
   const key = dismissedStorageKey(storageId)
   const removed = readRemoved(storageId)
-  const copies: DismissedEntry[][] = []
+  const copies: DismissedState[] = []
   for (const raw of [readRaw("local", key), readRaw("session", key)]) {
-    const entries = parseDismissed(raw)
-    if (entries === null) continue
-    const savedAt = storedAt(raw)
-    copies.push(
-      entries.filter(
+    const state = parseDismissedState(raw)
+    if (state === null) continue
+    copies.push({
+      entries: state.entries.filter(
         (entry) =>
-          removed[entry.id] === undefined || savedAt >= removed[entry.id]
-      )
-    )
+          removed[entry.id] === undefined ||
+          (state.entryAt[entry.id] ?? 0) >= removed[entry.id]
+      ),
+      entryAt: state.entryAt,
+    })
   }
   return copies
 }
 
 /** Union by batch id, keeping the higher completion epoch. */
-function mergeDismissedCopies(copies: DismissedEntry[][]): DismissedEntry[] {
+function mergeDismissedCopies(copies: DismissedState[]): DismissedEntry[] {
   const byId = new Map<string, DismissedEntry>()
-  for (const entries of copies) {
+  for (const { entries } of copies) {
     for (const entry of entries) {
       const existing = byId.get(entry.id)
       if (
@@ -284,6 +305,17 @@ function mergeDismissedCopies(copies: DismissedEntry[][]): DismissedEntry[] {
     }
   }
   return [...byId.values()]
+}
+
+/** Union per-id dismissal write times, keeping the newest. */
+function mergeEntryAt(copies: DismissedState[]): Record<string, number> {
+  const entryAt: Record<string, number> = {}
+  for (const state of copies) {
+    for (const [id, at] of Object.entries(state.entryAt)) {
+      entryAt[id] = Math.max(entryAt[id] ?? 0, at)
+    }
+  }
+  return entryAt
 }
 
 /**
@@ -341,14 +373,19 @@ export function writeDismissed(
   // slot for an id that replaces/skips an existing entry would evict an
   // unrelated dismissal for nothing.
   const removed = readRemoved(storageId)
-  const existing = mergeDismissedCopies(readDismissedCopies(storageId))
+  const states = readDismissedCopies(storageId)
+  const existing = mergeDismissedCopies(states)
+  const entryAt = mergeEntryAt(states)
   const existingIds = new Set(existing.map((entry) => entry.id))
   const merged = new Map<string, DismissedEntry>()
   for (const entry of existing) merged.set(entry.id, entry)
   const newIds = new Set<string>()
   for (const entry of newlyDismissed) {
-    // An explicit re-dismissal clears the old removal tombstone.
+    // An explicit re-dismissal clears the old removal tombstone and stamps a
+    // per-id write time so a stale tombstone in a frozen copy cannot filter
+    // this entry after any later unrelated write bumps the store-wide time.
     delete removed[entry.id]
+    entryAt[entry.id] = Date.now()
     const current = merged.get(entry.id)
     // A stale tab must not replace a newer completion epoch with an older one
     // (or with an un-completed `null`): the higher epoch is the newer run.
@@ -368,9 +405,14 @@ export function writeDismissed(
   const keepOld = Math.max(0, MAX_TRACKED_DISMISSALS - newEntries.length)
   const keptOld = keepOld === 0 ? [] : trimDismissedEntries(oldEntries, keepOld)
   const entries = [...keptOld, ...trimDismissedEntries(newEntries)]
+  const keptIds = new Set(entries.map((entry) => entry.id))
+  const keptEntryAt = Object.fromEntries(
+    Object.entries(entryAt).filter(([id]) => keptIds.has(id))
+  )
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
     entries,
+    entryAt: keptEntryAt,
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -391,13 +433,20 @@ export function removeDismissed(storageId: string, id: string) {
   // Nothing to clear: do not create a tombstone for an id that was never
   // persisted (showBatch calls this unconditionally). A needless tombstone
   // would then need a successful clear in every copy.
-  if (!copies.some((entries) => entries.some((entry) => entry.id === id))) {
+  if (!copies.some((state) => state.entries.some((entry) => entry.id === id))) {
     return
   }
+  const entryAt = mergeEntryAt(copies)
+  delete entryAt[id]
+  const entries = trimDismissedEntries(
+    mergeDismissedCopies(copies).filter((entry) => entry.id !== id)
+  )
+  const keptIds = new Set(entries.map((entry) => entry.id))
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries: trimDismissedEntries(
-      mergeDismissedCopies(copies).filter((entry) => entry.id !== id)
+    entries,
+    entryAt: Object.fromEntries(
+      Object.entries(entryAt).filter(([entryId]) => keptIds.has(entryId))
     ),
   }
   writeStorage(

@@ -4805,6 +4805,7 @@ describe("import browser store", () => {
         version: 1,
         savedAt: 20,
         entries: [{ id: "batch-a", completedAt: null }],
+        entryAt: { "batch-a": 20 },
       })
     )
     sessionStorage.setItem(
@@ -4818,6 +4819,33 @@ describe("import browser store", () => {
 
     const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
     expect(ids).toContain("batch-a")
+  })
+
+  it("keeps a frozen-copy tombstone when a later unrelated write carries the stale id", () => {
+    // Tab A showed X while localStorage was frozen (tombstone only in its
+    // session). Tab B later wrote Y to the now-writable shared copy and
+    // unioned the stale X in; X's own entryAt predates the tombstone, so it
+    // must still be filtered even though the store-wide savedAt is newer.
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 30,
+        entries: [
+          { id: "batch-x", completedAt: null },
+          { id: "batch-y", completedAt: null },
+        ],
+        entryAt: { "batch-x": 1, "batch-y": 30 },
+      })
+    )
+    sessionStorage.setItem(
+      `geldlage.import.dismissed-removed.${STORAGE_ID_1}`,
+      JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-x": 10 } })
+    )
+
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).not.toContain("batch-x")
+    expect(ids).toContain("batch-y")
   })
 
   it("keeps real completion epochs when many loading dismissals exist", () => {
