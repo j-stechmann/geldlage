@@ -279,17 +279,24 @@ function HistoryTable() {
     }
   )
 
-  const retryHistory = async () => {
+  const retryHistory = async (button: HTMLButtonElement) => {
     const result = await refetch()
-    // A successful retry unmounts the focused button; move focus to the
-    // stable card heading instead of dropping it to <body>.
-    if (!result.isError) {
-      requestAnimationFrame(() =>
-        document
-          .getElementById("import-history-title")
-          ?.focus({ preventScroll: true })
-      )
-    }
+    if (result.isError) return
+    requestAnimationFrame(() => {
+      // Only take over when the retry button was focused (or its unmount
+      // dropped focus to <body>); a user who moved elsewhere while the
+      // request was in flight keeps their focus.
+      const active = document.activeElement
+      const lostFocus =
+        active === button ||
+        active === document.body ||
+        active === document.documentElement ||
+        active === null
+      if (!lostFocus) return
+      document
+        .getElementById("import-history-title")
+        ?.focus({ preventScroll: true })
+    })
   }
 
   const historyError = (message: string) => (
@@ -297,7 +304,11 @@ function HistoryTable() {
       <p role="alert" className="text-sm text-destructive">
         {message}
       </p>
-      <Button variant="outline" size="sm" onClick={() => void retryHistory()}>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={(event) => void retryHistory(event.currentTarget)}
+      >
         Erneut versuchen
       </Button>
     </div>

@@ -39,8 +39,11 @@ export function ImportProgressPill() {
   const returnFocusRef = useRef<HTMLElement | null>(null)
   /** Whether focus was inside the pill when its subtree last rendered. */
   const hadPillFocusRef = useRef(false)
+  /** The exact control that had focus; a replacement restores only if it dies. */
+  const focusedNodeRef = useRef<HTMLElement | null>(null)
   const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
     hadPillFocusRef.current = true
+    focusedNodeRef.current = event.target as HTMLElement
     const previous = event.relatedTarget as HTMLElement | null
     if (previous && !event.currentTarget.contains(previous)) {
       returnFocusRef.current = previous === document.body ? null : previous
@@ -53,9 +56,13 @@ export function ImportProgressPill() {
   const forgetFocus = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget as Node | null
     // A null relatedTarget is also what an unmounting focused subtree reports;
-    // keep the flag so the replacement control can inherit focus below.
+    // keep the flag so the replacement control can inherit focus below. A real
+    // move to another control clears it, so a later poll never steals focus.
     if (next && !event.currentTarget.contains(next)) {
-      hadPillFocusRef.current = false
+      if (focusedNodeRef.current?.isConnected) {
+        hadPillFocusRef.current = false
+        focusedNodeRef.current = null
+      }
     }
   }
   const batchId = batch?.id
@@ -100,6 +107,11 @@ export function ImportProgressPill() {
   // on the replacement control instead of losing the keyboard position.
   useEffect(() => {
     if (!hadPillFocusRef.current) return
+    // Only a control the render actually removed warrants a handoff; a plain
+    // blur to <body> (or documentElement) is the user's deliberate move and
+    // must not be overridden by a later poll.
+    const focused = focusedNodeRef.current
+    if (!focused || focused.isConnected) return
     const active = document.activeElement
     if (
       active !== null &&
@@ -110,6 +122,8 @@ export function ImportProgressPill() {
     }
     const node = pillNodeRef.current
     if (!node) return
+    hadPillFocusRef.current = false
+    focusedNodeRef.current = null
     const button = node.querySelector<HTMLButtonElement>("button")
     ;(button ?? node).focus({ preventScroll: true })
   }, [batchId, batchStatus])

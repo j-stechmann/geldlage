@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { createElement } from "react"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { toast } from "sonner"
 import {
   ActiveImportProvider,
@@ -545,6 +545,37 @@ describe("import progress discovery", () => {
         /Import-Fortschritt ausblenden/
       )
     )
+  })
+
+  it("does not steal focus back after a deliberate blur to the page", async () => {
+    const active = batch({ status: "importing" })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    const { queryClient } = renderProvider()
+
+    const dismiss = await screen.findByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    dismiss.focus()
+    expect(document.activeElement).toBe(dismiss)
+    act(() => dismiss.blur())
+    expect(document.activeElement).toBe(document.body)
+
+    act(() => {
+      queryClient.setQueryData(["import", "batch-1"], {
+        ...active,
+        status: "labeling",
+      })
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText("Kategorien werden ermittelt…")
+      ).toBeInTheDocument()
+    )
+    expect(document.activeElement).toBe(document.body)
   })
 
   it("shows a dismissible loading pill while a local batch row is fetched", async () => {
