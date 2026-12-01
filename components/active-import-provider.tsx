@@ -25,7 +25,8 @@ export interface ImportBatchState {
 interface CurrentImportResponse {
   userId: number
   active: ImportBatchState | null
-  latestTerminal: ImportBatchState | null
+  /** Newest terminal outcomes, newest first (bounded by the server window). */
+  terminals: ImportBatchState[]
 }
 
 interface ActiveImportContextValue {
@@ -48,23 +49,22 @@ export function useActiveImport() {
 
 /**
  * Terminal outcomes this browser has already announced, scoped per user.
- * Keyed by batch id rather than a single slot: discovery can surface a newer
- * terminal batch while an older active batch is still draining, and when the
- * older batch later completes it must not overwrite the newer batch's marker
- * (which would replay the newer toast on the next load). The value keeps
- * status + updatedAt so a re-pointed batch (label deletion flips it back to
- * `labeling`) announces its next completion again.
+ * Keyed by batch id rather than a single slot: discovery announces every
+ * unacknowledged outcome in the server window, and acknowledging an older
+ * batch later must not overwrite a newer batch's marker (which would replay
+ * the newer toast on the next load). The value keeps status + updatedAt so a
+ * re-pointed batch (label deletion flips it back to `labeling`) announces its
+ * next completion again.
  */
 const ACK_KEY_PREFIX = "geldlage.import.acknowledged"
 const MAX_TRACKED_BATCHES = 25
 
 interface AckStore {
-  initialized: boolean
   batches: Record<string, string>
 }
 
 function emptyAckStore(): AckStore {
-  return { initialized: false, batches: {} }
+  return { batches: {} }
 }
 
 function ackStorageKey(userId: number): string {
@@ -79,31 +79,32 @@ function isAcknowledged(store: AckStore, batch: ImportBatchState): boolean {
   return store.batches[batch.id] === markerFor(batch)
 }
 
+/** Keep the most recently inserted markers up to MAX_TRACKED_BATCHES. */
+function trimBatches(batches: Record<string, string>): AckStore {
+  const ids = Object.keys(batches)
+  if (ids.length <= MAX_TRACKED_BATCHES) return { batches }
+  const kept: Record<string, string> = {}
+  for (const id of ids.slice(ids.length - MAX_TRACKED_BATCHES)) {
+    kept[id] = batches[id]
+  }
+  return { batches: kept }
+}
+
 function withAcknowledged(store: AckStore, batch: ImportBatchState): AckStore {
-  const batches: Record<string, string> = {
+  return trimBatches({
     ...store.batches,
     [batch.id]: markerFor(batch),
-  }
-  const ids = Object.keys(batches)
-  if (ids.length > MAX_TRACKED_BATCHES) {
-    for (const id of ids.slice(0, ids.length - MAX_TRACKED_BATCHES)) {
-      delete batches[id]
-    }
-  }
-  return { initialized: store.initialized, batches }
+  })
 }
 
 function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
-  return {
-    initialized: base.initialized || overlay.initialized,
-    batches: { ...base.batches, ...overlay.batches },
-  }
+  return { batches: { ...base.batches, ...overlay.batches } }
 }
 
 function parseAckStore(raw: string | null): AckStore | null {
   if (!raw) return null
   try {
-    const value = JSON.parse(raw) as Partial<AckStore> | null
+    const value = JSON.parse(raw) as { batches?: unknown } | null
     if (!value || typeof value !== "object") return null
     const batches: Record<string, string> = {}
     if (value.batches && typeof value.batches === "object") {
@@ -111,7 +112,9 @@ function parseAckStore(raw: string | null): AckStore | null {
         if (typeof marker === "string") batches[id] = marker
       }
     }
-    return { initialized: value.initialized === true, batches }
+    // Older versions stored an `initialized` flag; ignoring it is harmless
+    // now that every unacknowledged outcome is announced.
+    return { batches }
   } catch {
     return null
   }
@@ -129,9 +132,17 @@ function readAckStore(userId: number): AckStore {
   }
 }
 
+/**
+ * Read-merge-write: another tab may have acknowledged a batch since this
+ * tab's last read, and overwriting would make it replay on the next load.
+ */
 function writeAckStore(userId: number, store: AckStore) {
   try {
-    localStorage.setItem(ackStorageKey(userId), JSON.stringify(store))
+    const stored = parseAckStore(localStorage.getItem(ackStorageKey(userId)))
+    const merged = trimBatches(
+      (stored ? mergeAckStores(stored, store) : store).batches
+    )
+    localStorage.setItem(ackStorageKey(userId), JSON.stringify(merged))
   } catch {
     // Best-effort: the in-memory store still dedupes within this tab.
   }
@@ -172,10 +183,10 @@ function announceTerminalBatch(
 /**
  * Tracks the most recent import batch: discovers the newest active batch on a
  * full page load (so a reload or a freshly opened tab resumes progress),
- * replays a terminal outcome the browser has not acknowledged yet, polls
- * /api/imports/[id] every second while non-terminal, invalidates analytics
- * queries on completion, and keeps the last terminal state visible until
- * dismissed.
+ * announces every recent terminal outcome the browser has not acknowledged
+ * yet, polls /api/imports/[id] every second while non-terminal, invalidates
+ * analytics queries on completion, and keeps the last terminal state visible
+ * until dismissed.
  */
 export function ActiveImportProvider({
   children,
@@ -183,7 +194,9 @@ export function ActiveImportProvider({
   children: React.ReactNode
 }) {
   const [manualBatchId, setManualBatchId] = React.useState<string | null>(null)
-  const [discoveryDismissed, setDiscoveryDismissed] = React.useState(false)
+  const [dismissedBatchIds, setDismissedBatchIds] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set())
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
   const userIdRef = React.useRef<number | null>(null)
@@ -213,7 +226,10 @@ export function ActiveImportProvider({
 
   const discoveredActiveId = currentImport?.active?.id ?? null
   const activeBatchId =
-    manualBatchId ?? (discoveryDismissed ? null : discoveredActiveId)
+    manualBatchId ??
+    (discoveredActiveId !== null && !dismissedBatchIds.has(discoveredActiveId)
+      ? discoveredActiveId
+      : null)
 
   const discoveryHandled = React.useRef(false)
   React.useEffect(() => {
@@ -228,33 +244,24 @@ export function ActiveImportProvider({
     userIdRef.current = userId
 
     // Fold in acks recorded before discovery resolved (a locally started
-    // import can finish first), then seed "seen this user" on the first visit
-    // in this browser so an old terminal batch is not replayed as if it just
-    // happened. Failures are still shown once on that first run; a success is
-    // silently acknowledged.
-    const merged = mergeAckStores(readAckStore(userId), ackStoreRef.current)
-    const firstRun = !merged.initialized
-    const store: AckStore = firstRun
-      ? { initialized: true, batches: merged.batches }
-      : merged
+    // import can finish first), and persist on every successful discovery so
+    // those in-memory acks survive a reload.
+    const store = mergeAckStores(readAckStore(userId), ackStoreRef.current)
     ackStoreRef.current = store
-    // Persist on every successful discovery: acks recorded before the userId
-    // was known (a locally started import finishing first) are folded into
-    // `merged` and must survive a reload, not just the first-run seed.
     writeAckStore(userId, store)
 
-    const terminal = currentImport.latestTerminal
-    // A locally started import can finish before discovery resolves, but the
-    // ack store still dedupes the two announcement paths. Do not drop an
-    // unacknowledged missed outcome just because another import is running.
-    if (terminal && !isAcknowledged(store, terminal)) {
-      if (terminal.status === "failed" || !firstRun) {
-        announceTerminalBatch(terminal, queryClient, ackStoreRef, userId)
-      } else {
-        const acked = withAcknowledged(store, terminal)
-        ackStoreRef.current = acked
-        writeAckStore(userId, acked)
-      }
+    // Announce every outcome the browser has not acknowledged, oldest first
+    // so the newest toast ends up on top. This deliberately does not depend on
+    // the newest batch: a failure that landed while a newer import was
+    // running must still be surfaced.
+    const pending = currentImport.terminals
+      .filter((terminal) => !isAcknowledged(store, terminal))
+      .sort(
+        (a, b) =>
+          a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
+      )
+    for (const terminal of pending) {
+      announceTerminalBatch(terminal, queryClient, ackStoreRef, userId)
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 
@@ -294,14 +301,21 @@ export function ActiveImportProvider({
 
   const startPolling = React.useCallback((batchId: string) => {
     setManualBatchId(batchId)
-    setDiscoveryDismissed(false)
   }, [])
 
   const clearActive = React.useCallback(() => {
+    // Hide exactly the batch being dismissed. A tab-wide flag would also hide
+    // a different discovered import that is still running.
+    if (activeBatchId !== null) {
+      setDismissedBatchIds((prev) => {
+        if (prev.has(activeBatchId)) return prev
+        const next = new Set(prev)
+        next.add(activeBatchId)
+        return next
+      })
+    }
     setManualBatchId(null)
-    // A dismissed batch must not be resurrected by the discovery payload.
-    setDiscoveryDismissed(true)
-  }, [])
+  }, [activeBatchId])
 
   const value = React.useMemo(
     () => ({ activeBatchId, batch: batch ?? null, startPolling, clearActive }),

@@ -376,18 +376,20 @@ account filter blanks the overlay until the differently scoped read lands.
 | `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                                                         |
 
 **Restoring after a reload**: on every full page load the provider asks
-`/api/imports/current` for the session user's newest active batch and newest
-terminal batch. An active batch is shown immediately through the
+`/api/imports/current` for the session user's newest active batch and the ten
+most recent terminal batches. An active batch is shown immediately through the
 `["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
 freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
-until the worker drains it). A terminal outcome is announced once with the
-normal completion/failure toast and recorded in `localStorage` under a
-per-user key (`geldlage.import.acknowledged.<userId>`) as
-`{initialized, batches}`, where `batches` maps each batch id to its status +
-`updatedAt`. Keeping one marker per batch (rather than a single slot) means an
-older active batch that finishes later cannot clobber a newer batch's marker
-and replay its toast. A browser that has not yet seen this user acknowledges
-an old success silently but still surfaces a latest failure once.
+until the worker drains it). Every terminal outcome the browser has not
+acknowledged is announced once, oldest first, with the normal completion/
+failure toast — including an older failure that predates a newer running
+import. Outcomes are recorded in `localStorage` under a per-user key
+(`geldlage.import.acknowledged.<userId>`) as `{batches}`, where `batches` maps
+each batch id to its status + `updatedAt`; writes are read-merge-write so
+another tab's acknowledgments are not overwritten. Keeping one marker per
+batch (rather than a single slot) means acknowledging an older batch later
+cannot clobber a newer batch's marker and replay its toast. Dismissing the pill
+hides only that batch, not a different discovered import that is still running.
 
 ## Header nav & session chip
 
