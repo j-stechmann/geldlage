@@ -246,7 +246,7 @@ function ActiveImportCard() {
 }
 
 function HistoryTable() {
-  const { showBatch } = useActiveImport()
+  const { showBatch, activeBatchId } = useActiveImport()
   const { data, isLoading } = useQuery<ImportHistoryResponse>({
     queryKey: ["imports"],
     queryFn: async () => {
@@ -294,15 +294,16 @@ function HistoryTable() {
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  {!isTerminalImportStatus(b.status) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => showBatch(b.id)}
-                    >
-                      Fortschritt anzeigen
-                    </Button>
-                  )}
+                  {!isTerminalImportStatus(b.status) &&
+                    b.id !== activeBatchId && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => showBatch(b.id)}
+                      >
+                        Fortschritt anzeigen
+                      </Button>
+                    )}
                   <Badge
                     variant={
                       b.status === "failed"

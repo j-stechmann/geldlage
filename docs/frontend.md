@@ -419,8 +419,8 @@ toast.
 
 Dismissing the pill hides only that batch, not a different discovered import
 that is still running. The X is a hide, not a cancel: its tooltip says the
-import keeps running, and the imports history row for an active batch offers
-**"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
+import keeps running, and the imports history row for an active batch that is not already visible
+offers **"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
 in-memory one) and brings the pill back. An active batch's dismissal is
 persisted per identity (`geldlage.import.dismissed.<storageId>`,
 `{version: 1, savedAt, entries}`) as the batch id plus its `completedAt` completion
@@ -449,9 +449,12 @@ user dismisses it.
 **Accessibility/layering**: the pill is a labeled `region` with a visually
 hidden polite status that announces the filename + stage on discovery and on
 stage changes (never on the 1 Hz counters), both progress bars have accessible
-names, and the dismiss control is labeled. It sits at `z-30` — below
-dialogs/sheets and the full-screen mobile agent dock (`z-50`), above page
-content — so a restored pill cannot cover a chat composer or dialog controls.
+names, and the dismiss control is labeled (an active batch's label includes
+"Import läuft weiter"). It sits at `z-30` — below dialogs/sheets and the
+full-screen mobile agent dock (`z-50`), above page content — so a restored
+pill cannot cover a chat composer or dialog controls. The toast stack lifts
+above a visible pill (bottom offset 190px) so a completion toast cannot cover
+the pill's summary on a narrow screen.
 
 ## Header nav & session chip
 

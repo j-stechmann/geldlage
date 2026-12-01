@@ -4,10 +4,25 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useState } from "react"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DragDropProvider } from "@/components/drag-drop-provider"
-import { ActiveImportProvider } from "@/components/active-import-provider"
+import {
+  ActiveImportProvider,
+  useActiveImport,
+} from "@/components/active-import-provider"
 import { ImportProgressPill } from "@/components/import-progress-pill"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
+
+/** Keep completion toasts above the progress pill (full-width on mobile). */
+function AppToaster() {
+  const { batch } = useActiveImport()
+  return (
+    <Toaster
+      richColors
+      position="bottom-right"
+      offset={batch ? { bottom: 190, right: 16 } : undefined}
+    />
+  )
+}
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -35,7 +50,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             <DragDropProvider>
               {children}
               <ImportProgressPill />
-              <Toaster richColors position="bottom-right" />
+              <AppToaster />
             </DragDropProvider>
           </ActiveImportProvider>
         </TooltipProvider>

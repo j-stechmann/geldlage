@@ -395,7 +395,7 @@ function announceTerminalBatch(
   }
   if (batch.status === "failed") {
     toast.error("Import fehlgeschlagen", {
-      description: `${importErrorText(batch.error)} (${batch.fileName})${ageSuffix}`,
+      description: `${batch.fileName}: ${importErrorText(batch.error)}${ageSuffix}`,
     })
     void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
@@ -454,6 +454,8 @@ export function ActiveImportProvider({
   const dismissedRef = React.useRef<Set<string>>(new Set())
   /** Active dismissals recorded before discovery resolved their namespace. */
   const pendingDismissalsRef = React.useRef<DismissedEntry[]>([])
+  /** Un-dismissals recorded before discovery resolved their namespace. */
+  const pendingShownRef = React.useRef<Set<string>>(new Set())
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
   const storageIdRef = React.useRef<string | null>(null)
@@ -553,6 +555,12 @@ export function ActiveImportProvider({
     if (pendingDismissalsRef.current.length > 0) {
       writeDismissed(storageId, pendingDismissalsRef.current)
       pendingDismissalsRef.current = []
+    }
+    if (pendingShownRef.current.size > 0) {
+      for (const id of pendingShownRef.current) {
+        removeDismissed(storageId, id)
+      }
+      pendingShownRef.current.clear()
     }
 
     // Fold in acks recorded before discovery resolved (a locally started
@@ -732,7 +740,11 @@ export function ActiveImportProvider({
       )
       setDismissedBatchIds(new Set(dismissedRef.current))
       const storageId = storageIdRef.current
-      if (storageId !== null) removeDismissed(storageId, batchId)
+      if (storageId !== null) {
+        removeDismissed(storageId, batchId)
+      } else {
+        pendingShownRef.current.add(batchId)
+      }
       startPolling(batchId)
     },
     [startPolling]

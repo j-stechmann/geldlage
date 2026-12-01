@@ -164,7 +164,7 @@ describe("import progress discovery", () => {
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Import-Fortschritt ausblenden" })
+      screen.getByRole("button", { name: /Import-Fortschritt ausblenden/ })
     ).toBeInTheDocument()
     expect(
       screen.getByRole("progressbar", { name: "Kategorisierung" })
@@ -1107,7 +1107,7 @@ describe("import progress discovery", () => {
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
     fireEvent.click(
-      screen.getByRole("button", { name: "Import-Fortschritt ausblenden" })
+      screen.getByRole("button", { name: /Import-Fortschritt ausblenden/ })
     )
     await waitFor(() =>
       expect(

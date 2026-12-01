@@ -24,7 +24,7 @@ export function ImportProgressPill() {
     const node = statusRef.current
     if (!node) return
     node.textContent =
-      batchId && batchStatus && fileName
+      batchId && batchStatus && fileName && !isTerminalImportStatus(batchStatus)
         ? `Import ${fileName}: ${importStageLabel(batchStatus)}`
         : ""
   }, [batchId, batchStatus, fileName])
@@ -73,7 +73,11 @@ export function ImportProgressPill() {
             variant="ghost"
             size="icon"
             className="size-6"
-            aria-label="Import-Fortschritt ausblenden"
+            aria-label={
+              terminal
+                ? "Import-Hinweis ausblenden"
+                : "Import-Fortschritt ausblenden (Import läuft weiter)"
+            }
             title={
               terminal
                 ? "Ausblenden"
