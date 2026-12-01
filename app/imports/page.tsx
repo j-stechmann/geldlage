@@ -488,6 +488,8 @@ function HistoryTable() {
                           </Button>
                         )}
                       <Badge
+                        className="max-w-full min-w-0 truncate"
+                        title={importHistoryStatusLabel(b.status)}
                         variant={
                           b.status === "failed"
                             ? "destructive"
