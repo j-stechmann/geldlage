@@ -72,6 +72,9 @@
 - **import UI review nits**: non-failed history rows no longer show a stale
   red error line, the missing-error fallback is a full sentence, and label
   deletion re-points are user-scoped like retry and rule apply.
+- **acknowledgment marker parsing**: a raw unknown status containing a colon
+  can no longer be mistaken for the marker separator, so a real transition is
+  not silently treated as already acknowledged.
 
 ## v1.25.0
 

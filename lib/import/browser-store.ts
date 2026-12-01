@@ -646,16 +646,41 @@ function trimBatches(
   return { version: ACK_STORE_VERSION, batches: next, ackedAt: nextAckedAt }
 }
 
+/**
+ * Acknowledgment/dismissal markers are `${status}:${updatedAt}`. The status is
+ * raw DB text (unknown values are valid), so it may itself contain a colon;
+ * extract the ISO timestamp from the end instead of splitting on the first
+ * colon. Legacy/malformed markers fall back to the old first-colon split.
+ */
+const ISO_AT_END =
+  /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))$/
+
+function splitMarker(marker: string): { status: string; time: string } {
+  const match = ISO_AT_END.exec(marker)
+  if (match) {
+    const time = match[1]
+    return {
+      status: marker.slice(0, marker.length - time.length - 1),
+      time,
+    }
+  }
+  const separator = marker.indexOf(":")
+  return separator === -1
+    ? { status: marker, time: "" }
+    : {
+        status: marker.slice(0, separator),
+        time: marker.slice(separator + 1),
+      }
+}
+
 /** ISO-timestamp part of a `${status}:${updatedAt}` marker (sorts lexically). */
 export function markerTime(marker: string): string {
-  const separator = marker.indexOf(":")
-  return separator === -1 ? "" : marker.slice(separator + 1)
+  return splitMarker(marker).time
 }
 
 /** Status part of a `${status}:${updatedAt}` marker. */
-function markerStatus(marker: string): string {
-  const separator = marker.indexOf(":")
-  return separator === -1 ? marker : marker.slice(0, separator)
+export function markerStatus(marker: string): string {
+  return splitMarker(marker).status
 }
 
 export function withAcknowledged(

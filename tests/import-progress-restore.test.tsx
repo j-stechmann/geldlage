@@ -16,6 +16,7 @@ import {
   emptyAckStore,
   isAcknowledged,
   isDismissedByEntry,
+  markerStatus,
   mergeAckStores,
   readAckStore,
   readDismissed,
@@ -5078,6 +5079,26 @@ describe("import browser store", () => {
     // failure is a distinct transition and must still be announced.
     expect(isAcknowledged(store, failed)).toBe(false)
     expect(isAcknowledged(store, completed)).toBe(true)
+  })
+
+  it("parses acknowledgment markers whose raw status contains a colon", () => {
+    const raw = batch({
+      id: "batch-a",
+      status: "legacy:status",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    const completed = batch({
+      id: "batch-a",
+      status: "completed",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    const store = withAcknowledged(emptyAckStore(), raw)
+
+    expect(isAcknowledged(store, raw)).toBe(true)
+    // Without suffix parsing, the colon inside the raw status would be read as
+    // the separator and make the unknown marker look newer than this one.
+    expect(isAcknowledged(store, completed)).toBe(false)
+    expect(markerStatus(`legacy:status:${raw.updatedAt}`)).toBe("legacy:status")
   })
 
   it("merges same-millisecond markers deterministically in favor of failure", () => {

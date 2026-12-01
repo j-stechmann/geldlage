@@ -20,6 +20,7 @@ import {
   emptyAckStore,
   isAcknowledged,
   isDismissedByEntry,
+  markerStatus,
   markerTime,
   mergeAckStores,
   readAckStore,
@@ -205,7 +206,7 @@ function announceTerminalBatch(
     batch.status === "completed" &&
     (recompleted ||
       (previousMarker !== undefined &&
-        previousMarker.startsWith("completed:") &&
+        markerStatus(previousMarker) === "completed" &&
         previousMarker !== `${batch.status}:${batch.updatedAt}`))
   const markerKey = `${batch.id}:${batch.status}:${batch.updatedAt}`
   if (isAcknowledged(ackStoreRef.current, batch)) {
