@@ -33,7 +33,11 @@ export function ImportProgressPill() {
         : 100
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-[90] w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur">
+    <div
+      role="region"
+      aria-label="Import-Fortschritt"
+      className="fixed bottom-4 left-1/2 z-[90] w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
+    >
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="truncate text-sm font-medium">{batch.fileName}</p>
         <div className="flex items-center gap-2">

@@ -168,6 +168,9 @@ describe("import progress discovery", () => {
     expect(
       screen.getByRole("progressbar", { name: "Kategorisierung" })
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole("region", { name: "Import-Fortschritt" })
+    ).toBeInTheDocument()
   })
 
   it("uses the singular duplicate count in the completion toast", async () => {
