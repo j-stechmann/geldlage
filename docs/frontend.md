@@ -132,6 +132,7 @@ deliberately conservative; only a few things poll:
 | `["label-rules", labelId]`           | rules per label             | —                                                                                                    |
 | `["label-rules", ruleId, "matches"]` | rule match preview          | live: refetched by invalidation while the dialog is open                                             |
 | `["imports"]`                        | import history              | 5 s                                                                                                  |
+| `["import-current"]`                 | active + latest terminal    | once on full page load                                                                               |
 | `["import", batchId]`                | active batch status         | **1 s, only while non-terminal**                                                                     |
 | `["llm-health"]`                     | LLM reachability            | 30 s                                                                                                 |
 | `["plans"]` / `["plans", params]`    | full list / paged plan list | —                                                                                                    |
@@ -367,12 +368,23 @@ account filter blanks the overlay until the differently scoped read lands.
 
 ## Import lifecycle components
 
-| Component                               | Role                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------- |
-| `components/drag-drop-provider.tsx`     | window-level drop overlay + upload                                                 |
-| `components/active-import-provider.tsx` | tracks the newest batch, 1 s polling while non-terminal, completion fan-out        |
-| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible when terminal |
-| `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                  |
+| Component                               | Role                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `components/drag-drop-provider.tsx`     | window-level drop overlay + upload                                                                                        |
+| `components/active-import-provider.tsx` | discovers the newest active batch on load, 1 s polling while non-terminal, one-time terminal feedback, completion fan-out |
+| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible when terminal                                        |
+| `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                                                         |
+
+**Restoring after a reload**: on every full page load the provider asks
+`/api/imports/current` for the session user's newest active batch and newest
+terminal batch. An active batch is shown immediately through the
+`["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
+freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
+until the worker drains it). A terminal outcome is announced once with the
+normal completion/failure toast and recorded in `localStorage`
+(`geldlage.import.acknowledged`, keyed by batch id, status and `updatedAt`) so
+it does not replay; a fresh browser acknowledges an old success silently but
+still surfaces a latest failure once.
 
 ## Header nav & session chip
 
