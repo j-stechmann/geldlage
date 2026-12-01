@@ -176,7 +176,8 @@ problem is discovery, not progress transport.
   adds one grouped counter query plus two bounded ordered reads per page load.
 - Negative: acknowledgments/dismissals are per browser, not synced across
   devices; storage unavailability degrades to in-memory dedupe for the current
-  tab session; the ack/dismissal stores keep only the newest 25/50 entries, so
+  tab session; the ack/dismissal stores keep only the newest 25 acknowledgments
+  and 50 dismissals, so
   an extremely long-lived browser can replay an outcome or resurface a
   dismissal older than those caps; changing `OIDC_ISSUER_URL` starts a fresh
   namespace (acks/dismissals reset once); a stuck batch keeps polling at 1 Hz

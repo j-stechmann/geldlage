@@ -74,6 +74,7 @@ function marker(b: ImportBatchRow): string {
 interface StoredAcks {
   version: number
   batches: Record<string, string>
+  ackedAt?: Record<string, number>
 }
 
 function storedAcks(key = ACK_KEY_1): StoredAcks | null {
@@ -4762,9 +4763,12 @@ describe("import browser store", () => {
     ])
     const first = renderProvider()
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
-    await waitFor(() =>
+    await waitFor(() => {
       expect(storedAcks()?.batches[older.id]).toBe(marker(older))
-    )
+      // The just-acknowledged older outcome is the newest action, so it
+      // survives the 25 newer markers on disk.
+      expect(storedAcks()?.ackedAt?.[older.id]).toBeGreaterThan(1_024)
+    })
     first.unmount()
 
     const secondStub = stubFetch([

@@ -15,8 +15,10 @@
   only the newest actionable outcome (a failure, or a completion with rows still
   missing a category). The history row can re-open the pill ("Fortschritt
   anzeigen"), the active minimize control states that the import keeps
-  running, stale replayed toasts carry their relative age, and the
-  missing-category count singularizes as "1 Zeile ohne Kategorie". The pill
+  running, stale replayed toasts carry their relative age, a failing status
+  poll backs off instead of retrying at 1 Hz, the visible pill/card share one
+  stage vocabulary, and the missing-category count singularizes as "1 Zeile
+  ohne Kategorie". The pill
   centers clear of the desktop agent dock, reserves its measured height in the
   page, lifts and shifts the toast stack clear of the dock (top-center while
   the full-screen mobile dock is open), shows a dismissible loading state, and
@@ -46,9 +48,13 @@
 - **import restore hardening**: a history restore replaces a stale terminal or
   older live per-batch cache instead of dismissing the wrong completion epoch;
   a cross-tab acknowledgment suppresses only the duplicate toast, not this
-  tab's cache invalidations; same-millisecond `completed`/`failed` transitions
-  are distinct acknowledgment markers; and the partial active-import index is
-  rebuilt when its status predicate changes.
+  tab's cache invalidations (the visible terminal card is still announced once
+  through the pill's live region); acknowledgment markers are trimmed by
+  action time and every outcome the bootstrap still returns is re-touched, so
+  a just-acknowledged older outcome cannot be evicted and replayed on every
+  load; same-millisecond `completed`/`failed` transitions are distinct
+  acknowledgment markers; and the partial active-import index is rebuilt when
+  its status predicate changes.
 
 ## v1.25.0
 

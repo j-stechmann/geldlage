@@ -28,7 +28,11 @@ const MAX_TRACKED_BATCHES = Math.max(25, IMPORT_RECENT_OUTCOME_LIMIT * 2)
 const MAX_TRACKED_DISMISSALS = 50
 
 export interface AckStore {
-  /** Schema version; unknown versions are treated as "no store" (first visit). */
+  /**
+   * Schema version; unknown versions are treated as "no store" (first visit).
+   * `ackedAt` was added compatibly inside version 1: an old copy without it
+   * still dedupes (fallback action time), so a bump would only lose acks.
+   */
   version: number
   batches: Record<string, string>
   /**
@@ -594,7 +598,11 @@ function trimBatches(
 ): AckStore {
   const entries = Object.entries(batches)
   if (entries.length <= MAX_TRACKED_BATCHES) {
-    return { version: ACK_STORE_VERSION, batches, ackedAt }
+    const nextAckedAt: Record<string, number> = {}
+    for (const [id] of entries) {
+      if (ackedAt[id] !== undefined) nextAckedAt[id] = ackedAt[id]
+    }
+    return { version: ACK_STORE_VERSION, batches, ackedAt: nextAckedAt }
   }
   const kept = entries
     .map(([id, marker], index) => ({
@@ -721,7 +729,11 @@ function parseAckStore(raw: string | null): AckStore | null {
         ackedAt[id] = markerTimestamp(marker)
       }
     }
-    if (value.ackedAt && typeof value.ackedAt === "object") {
+    if (
+      value.ackedAt &&
+      typeof value.ackedAt === "object" &&
+      !Array.isArray(value.ackedAt)
+    ) {
       for (const [id, at] of Object.entries(
         value.ackedAt as Record<string, unknown>
       )) {
