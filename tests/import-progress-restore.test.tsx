@@ -1468,11 +1468,11 @@ describe("import progress discovery", () => {
     // marker and cannot accept the removal; only sessionStorage can. The
     // stale local marker must not resurrect the ack and suppress the toast.
     const frozen = localStorage.getItem(ACK_KEY_1)
-    expect(frozen).not.toBeNull()
+    if (frozen === null) throw new Error("expected a persisted ack")
     vi.stubGlobal(
       "localStorage",
       readableButUnwritableStorage({
-        [ACK_KEY_1]: frozen ?? "",
+        [ACK_KEY_1]: frozen,
       }).storage
     )
 
