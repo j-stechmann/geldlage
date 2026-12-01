@@ -4696,6 +4696,74 @@ describe("import browser store", () => {
     expect(entries?.filter((entry) => entry.id === "shared")).toHaveLength(1)
   })
 
+  it("bounds a read union of two full divergent copies", () => {
+    const entry = (id: string, minute: number) => ({
+      id,
+      completedAt: new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString(),
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: Array.from({ length: 50 }, (_, i) => entry(`local-${i}`, i)),
+      })
+    )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 2,
+        entries: Array.from({ length: 50 }, (_, i) =>
+          entry(`session-${i}`, 50 + i)
+        ),
+      })
+    )
+
+    const entries = readDismissed(STORAGE_ID_1) ?? []
+    expect(entries).toHaveLength(50)
+    // The session copy holds the 50 newest epochs, so the older local set is
+    // trimmed away instead of doubling the read result.
+    expect(entries.map((entry) => entry.id)).toContain("session-49")
+    expect(entries.map((entry) => entry.id)).not.toContain("local-0")
+  })
+
+  it("preserves a tombstone another tab writes during a dismissal write", () => {
+    const base = localStorage
+    const concurrent = JSON.stringify({
+      version: 1,
+      savedAt: 1,
+      ids: { "other-id": 5 },
+    })
+    let removedReads = 0
+    const storage: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      key: (index: number) => base.key(index),
+      removeItem: (key: string) => base.removeItem(key),
+      setItem: (key: string, value: string) => base.setItem(key, value),
+      getItem: (key: string) => {
+        if (key !== REMOVED_KEY_1) return base.getItem(key)
+        removedReads++
+        // The snapshot (and the copy read used for filtering) sees no
+        // tombstone; by the final write another tab has added one for an
+        // unrelated id.
+        return removedReads <= 2 ? null : concurrent
+      },
+    }
+    vi.stubGlobal("localStorage", storage)
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-a", completedAt: null }])
+
+    const stored = JSON.parse(
+      (base.getItem(REMOVED_KEY_1) as string) ?? "{}"
+    ) as { ids?: Record<string, number> }
+    expect(stored.ids).toMatchObject({ "other-id": 5 })
+    expect(stored.ids).not.toHaveProperty("batch-a")
+  })
+
   it("merges markers from both storage copies instead of dropping one", () => {
     const fromLocal = batch({ id: "local-only", status: "completed" })
     const fromSession = batch({

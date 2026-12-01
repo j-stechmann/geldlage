@@ -440,7 +440,8 @@ fresh browser namespace (acks/dismissals reset once). Writes are best-effort
 read-merge-write and keep the newer marker when two tabs advanced the same
 batch, so another tab's acknowledgments are not overwritten. If
 `localStorage` is unavailable (or a quota-blocked write leaves a stale copy),
-the same data falls back to `sessionStorage`; both copies carry a `savedAt`.
+the same data falls back to `sessionStorage`; both copies carry a `savedAt`
+timestamp (diagnostic only — reads union both copies).
 Acknowledgment reads merge both copies (newest marker per batch, keeping the
 25 newest by marker time), so a quota-blocked copy cannot hide a marker the
 other one has. Dismissal reads union both valid copies by batch id (highest

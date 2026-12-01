@@ -50,7 +50,8 @@ problem is discovery, not progress transport.
      tabs advanced the same batch; reads treat a marker at the same or a newer
      timestamp as already acknowledging an older snapshot. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to
-     `sessionStorage`; both copies carry `savedAt`. Acknowledgment reads merge
+     `sessionStorage`; both copies carry `savedAt` for diagnostics — reads
+     union both. Acknowledgment reads merge
      both copies (newest marker per batch), so private mode or a quota-blocked
      copy cannot hide a marker the other copy still has.
    - `geldlage.import.dismissed.<storageId>` —
@@ -83,8 +84,8 @@ problem is discovery, not progress transport.
      and reads union both storage copies by batch id (keeping the higher
      `completedAt` epoch); reads never prefer one copy by `savedAt`, so an
      entry that exists only in a quota-frozen copy is not dropped. Writes and
-     removals rewrite both and trim to the newest 50 epochs; reads treat a
-     persisted epoch as covering the same or an older
+     removals rewrite both and trim to the newest 50 epochs; reads trim the
+     union to the same bound and treat a persisted epoch as covering the same or an older
      snapshot, and only a higher live epoch as a new run, so a stale tab
      cannot resurrect a batch dismissed for a newer run (an explicit
      "Fortschritt anzeigen" still clears it). Each entry's `entryAt` makes the

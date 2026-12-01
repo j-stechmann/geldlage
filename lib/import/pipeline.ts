@@ -248,7 +248,8 @@ async function runImportJob(
         .set({
           status: "failed",
           error: (err as Error).message,
-          // A failed run never completes (contract); a batch that was already
+          // The failure transition clears the epoch; a retried batch can
+          // complete later and get a fresh one. A batch that was already
           // flipped to completed and then failed in the post-completion prune
           // must not keep a completion epoch.
           completedAt: null,
@@ -284,7 +285,8 @@ export function resetStuckBatches(): number {
     .set({
       status: "failed",
       error: IMPORT_ERROR_SERVER_RESTART,
-      // A failed run never completes; drop any epoch left by a latent or
+      // The failure transition clears the epoch; a retried batch can complete
+      // later and get a fresh one. Drop any epoch left by a latent or
       // hand-edited active row so dismissal/ack epoch logic cannot confuse it
       // with the previous completion.
       completedAt: null,

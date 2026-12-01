@@ -46,9 +46,8 @@ function ackStorageKey(storageId: string): string {
 /**
  * `localStorage` is shared across tabs and survives reloads; `sessionStorage`
  * is the per-tab fallback when localStorage is unavailable (private mode /
- * quota). Both copies carry a `savedAt` so a failed localStorage write does
- * not hide the newer session copy behind a stale-but-readable localStorage
- * value.
+ * quota). Both copies are written; `savedAt` is retained as a diagnostic
+ * timestamp only — reads union both copies and never choose one by it.
  */
 function readRaw(area: "local" | "session", key: string): string | null {
   try {
@@ -156,8 +155,24 @@ function readRemoved(storageId: string): Record<string, number> {
   return ids
 }
 
-function writeRemoved(storageId: string, ids: Record<string, number>) {
-  const trimmed = Object.entries(ids)
+function writeRemoved(
+  storageId: string,
+  ids: Record<string, number>,
+  cleared: Record<string, number> = {}
+) {
+  // Re-read at write time: another tab may have added a tombstone for an
+  // unrelated id since the caller took its snapshot. Union instead of
+  // overwriting so the concurrent removal is not erased.
+  const merged = readRemoved(storageId)
+  for (const [id, at] of Object.entries(ids)) {
+    merged[id] = Math.max(merged[id] ?? 0, at)
+  }
+  // A deliberate re-dismissal clears this id's tombstone, but a newer
+  // concurrent removal still wins.
+  for (const [id, at] of Object.entries(cleared)) {
+    if ((merged[id] ?? 0) <= at) delete merged[id]
+  }
+  const trimmed = Object.entries(merged)
     .sort((a, b) => b[1] - a[1])
     .slice(0, MAX_TRACKED_DISMISSALS)
   const store: RemovedStore = {
@@ -237,7 +252,13 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
   // readDismissedCopies, not by an empty newer copy.
   const copies = readDismissedCopies(storageId)
   if (copies.length === 0) return null
-  return mergeDismissedCopies(copies)
+  const merged = mergeDismissedCopies(copies)
+  // Two divergent copies can hold disjoint entries, so trim the union as well:
+  // reads must honor the same 50-entry bound as writes/removals. Keep the
+  // merged order when it is already within the bound.
+  return merged.length <= MAX_TRACKED_DISMISSALS
+    ? merged
+    : trimDismissedEntries(merged)
 }
 
 /**
@@ -294,8 +315,8 @@ function mergeEntryAt(copies: DismissedState[]): Record<string, number> {
 
 /**
  * Keep the newest completion epochs, not whichever copy was merged last;
- * equal/null epochs keep insertion order. Used by both writes and removals so
- * a union can never grow past the documented 50-entry bound.
+ * equal/null epochs keep insertion order. Used by reads, writes and removals
+ * so a union can never grow past the documented 50-entry bound.
  */
 function trimDismissedEntries(
   entries: DismissedEntry[],
@@ -361,6 +382,7 @@ export function writeDismissed(
   const merged = new Map<string, DismissedEntry>()
   for (const entry of existing) merged.set(entry.id, entry)
   const newIds = new Set<string>()
+  const cleared: Record<string, number> = {}
   for (const entry of newlyDismissed) {
     const current = merged.get(entry.id)
     // A stale tab must not replace a newer completion epoch with an older one
@@ -378,6 +400,7 @@ export function writeDismissed(
     // per-id write time so a stale tombstone in a frozen copy cannot filter
     // this entry after any later unrelated write bumps the store-wide time.
     delete removed[entry.id]
+    cleared[entry.id] = dismissedAt
     entryAt[entry.id] = dismissedAt
     if (!existingIds.has(entry.id)) newIds.add(entry.id)
     merged.delete(entry.id)
@@ -405,7 +428,7 @@ export function writeDismissed(
     dismissedStorageKey(storageId),
     JSON.stringify({ ...store, savedAt: Date.now() })
   )
-  writeRemoved(storageId, removed)
+  writeRemoved(storageId, removed, cleared)
 }
 
 /**
