@@ -10,6 +10,7 @@ import {
   IMPORT_STAGE_LABELS,
   IMPORT_STATUSES,
   importHistoryStatusLabel,
+  importPollInterval,
   importStageLabel,
   isPollableImportStatus,
 } from "@/lib/import/status"
@@ -79,9 +80,13 @@ describe("import status labels", () => {
   it("polls only the known active stages", () => {
     for (const status of ["parsing", "importing", "labeling"]) {
       expect(isPollableImportStatus(status)).toBe(true)
+      expect(importPollInterval(status)).toBe(1000)
     }
     for (const status of ["completed", "failed", "queued"]) {
       expect(isPollableImportStatus(status)).toBe(false)
+      expect(importPollInterval(status)).toBe(false)
     }
+    // No data yet (initial/error) keeps trying.
+    expect(importPollInterval(undefined)).toBe(1000)
   })
 })

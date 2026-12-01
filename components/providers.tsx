@@ -14,12 +14,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 
 /** Keep completion toasts above the progress pill (full-width on mobile). */
 function AppToaster() {
-  const { batch } = useActiveImport()
+  const { activeBatchId } = useActiveImport()
+  const offset = activeBatchId ? { bottom: 190, right: 16 } : undefined
   return (
     <Toaster
       richColors
       position="bottom-right"
-      offset={batch ? { bottom: 190, right: 16 } : undefined}
+      offset={offset}
+      mobileOffset={offset}
     />
   )
 }

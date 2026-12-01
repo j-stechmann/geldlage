@@ -396,11 +396,11 @@ when it is a failure, so opening the app on a new device does not replay a
 stack of stale "Import abgeschlossen" toasts or an old failure that a later
 success superseded.
 
-For a completed batch, the "ohne Kategorie" count is shared by the pill,
-active card, history row and completion toast and is computed as
-`labelsTotal − labelsDone`, i.e. failed
+For a terminal batch, the shared "ohne Kategorie" count appears in the
+completed pill, the active card and the history row, and the completion toast
+includes it too. It is computed as `labelsTotal − labelsDone`, i.e. failed
 **and** exhausted-pending rows; a batch with 7 done, 1 failed and 2
-exhausted-pending rows reads "3 ohne Kategorie" everywhere.
+exhausted-pending rows reads "3 ohne Kategorie" everywhere it is shown.
 
 Outcomes are recorded in `localStorage` under a per-identity key
 (`geldlage.import.acknowledged.<storageId>`) as `{version: 1, savedAt, batches}`, where

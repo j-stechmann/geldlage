@@ -1324,6 +1324,74 @@ describe("import progress discovery", () => {
     })
   })
 
+  it("re-shows a displaced discovered batch after its dismissal was cleared", async () => {
+    const active = batch({ id: "batch-1", status: "labeling" })
+    const second = batch({
+      id: "batch-2",
+      fileName: "second.csv",
+      status: "labeling",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
+
+    function Controls() {
+      const { showBatch, startPolling, clearActive } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => showBatch(active.id) },
+          "show"
+        ),
+        createElement(
+          "button",
+          { onClick: () => startPolling(second.id) },
+          "start-2"
+        ),
+        createElement("button", { onClick: clearActive }, "dismiss")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: `/api/imports/${active.id}`, json: active },
+      { url: `/api/imports/${second.id}`, json: second },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import-current"])).toEqual(
+        discovery({ active })
+      )
+    )
+    expect(screen.queryByText("umsatz.csv")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByText("show"))
+    expect(await screen.findByText("umsatz.csv")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText("start-2"))
+    expect(await screen.findByText("second.csv")).toBeInTheDocument()
+
+    // Dismissing the displacing batch falls back to the re-shown discovered
+    // batch; a stale persisted-dismissal memo must not hide it again.
+    fireEvent.click(screen.getByText("dismiss"))
+    expect(await screen.findByText("umsatz.csv")).toBeInTheDocument()
+  })
+
   it("shows a dismissed batch again via showBatch", async () => {
     const active = batch()
 

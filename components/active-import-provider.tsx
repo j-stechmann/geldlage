@@ -11,10 +11,7 @@ import {
   importOutcomeAge,
 } from "@/lib/import/format"
 import { missingLabelCount } from "@/lib/import/progress"
-import {
-  isPollableImportStatus,
-  isTerminalImportStatus,
-} from "@/lib/import/status"
+import { importPollInterval, isTerminalImportStatus } from "@/lib/import/status"
 import {
   IMPORT_RECENT_OUTCOME_LIMIT,
   type ImportBatchRow,
@@ -425,9 +422,7 @@ function importBatchQuery(
     },
     refetchInterval: (query: { state: { data?: ImportBatchRow | null } }) => {
       if (query.state.data === null) return false
-      const status = query.state.data?.status
-      if (status === undefined) return 1000
-      return isPollableImportStatus(status) ? 1000 : false
+      return importPollInterval(query.state.data?.status)
     },
   }
 }
@@ -525,12 +520,11 @@ export function ActiveImportProvider({
 
   const currentStorageId = currentImport?.storageId ?? null
   // Read the persisted ids during render so a dismissed batch is hidden on the
-  // very first frame after discovery, not one effect/paint later.
-  const persistedDismissals = React.useMemo(
-    () =>
-      currentStorageId === null ? [] : (readDismissed(currentStorageId) ?? []),
-    [currentStorageId]
-  )
+  // very first frame after discovery, not one effect/paint later. Do not
+  // memoize: showBatch removes an entry and the next render must observe it,
+  // otherwise a displaced re-shown batch stays hidden behind a stale read.
+  const persistedDismissals =
+    currentStorageId === null ? [] : (readDismissed(currentStorageId) ?? [])
 
   const discoveredActive = currentImport?.active ?? null
   const discoveredActiveId = discoveredActive?.id ?? null

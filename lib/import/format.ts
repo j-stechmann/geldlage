@@ -13,7 +13,7 @@ export function rowsLabel(count: number): string {
   return `${count} ${count === 1 ? "Zeile" : "Zeilen"}`
 }
 
-/** Relative German age for replayed outcomes; "" for just-now/invalid. */
+/** Relative German age for outcomes older than a minute; "" otherwise. */
 export function importOutcomeAge(updatedAt: string, now = Date.now()): string {
   const then = Date.parse(updatedAt)
   if (!Number.isFinite(then)) return ""

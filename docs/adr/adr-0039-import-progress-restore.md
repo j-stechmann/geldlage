@@ -48,8 +48,8 @@ problem is discovery, not progress transport.
      timestamp. **Terminal** card dismissals are session-only: a terminal
      batch is never restored as an active card, and a re-point must show the
      new run. In-memory dismissals hide the batch for the rest of the tab
-     session in all cases. The imports history row for an active batch offers
-     a **"Fortschritt anzeigen"** control that removes the persisted entry (and
+     session in all cases. The imports history row for an active batch that is not already visible
+     offers a **"Fortschritt anzeigen"** control that removes the persisted entry (and
      the in-memory dismissal) and re-opens the pill; the X's tooltip states
      that the import keeps running. Cross-tab writes keep the higher
      `completedAt` epoch, so a stale tab cannot resurrect a batch another tab

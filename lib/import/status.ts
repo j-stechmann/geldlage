@@ -48,6 +48,15 @@ export function isPollableImportStatus(status: string): boolean {
   return ACTIVE_STATUS_SET.has(status)
 }
 
+/**
+ * 1 Hz while a known active stage is pending; no interval for terminal or
+ * unknown values. Extracted so the wire-level interval is unit-testable.
+ */
+export function importPollInterval(status: string | undefined): number | false {
+  if (status === undefined) return 1000
+  return isPollableImportStatus(status) ? 1000 : false
+}
+
 /** Long-form stage labels for the floating progress pill / active card. */
 export const IMPORT_STAGE_LABELS: Record<ImportStatus, string> = {
   parsing: "CSV wird gelesen…",
