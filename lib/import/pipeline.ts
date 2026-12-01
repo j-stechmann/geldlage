@@ -325,11 +325,11 @@ export function resetFailedLabels(maxAttempts: number, userId: number): number {
     }
     if (batchIds.size > 0) {
       tx.update(importBatches)
-        .set({ status: "labeling", updatedAt: now })
+        .set({ status: "labeling", error: null, updatedAt: now })
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            eq(importBatches.status, "completed")
+            inArray(importBatches.status, ["completed", "failed"])
           )
         )
         .run()

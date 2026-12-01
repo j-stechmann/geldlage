@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, type FocusEvent } from "react"
 import { Minus, X } from "lucide-react"
 import { toast } from "sonner"
 import { Progress } from "@/components/ui/progress"
@@ -34,6 +34,18 @@ import {
 export function ImportProgressPill() {
   const { batch, activeBatchId, clearActive } = useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
+  /** Control that had focus before the keyboard user entered the pill. */
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const previous = event.relatedTarget as HTMLElement | null
+    if (previous && !event.currentTarget.contains(previous)) {
+      returnFocusRef.current = previous === document.body ? null : previous
+    } else if (!previous) {
+      // Pointer focus (or a programmatic focus with no predecessor) must not
+      // reuse a stale element from an earlier keyboard session.
+      returnFocusRef.current = null
+    }
+  }
   const batchId = batch?.id
   const batchStatus = batch?.status
   const fileName = batch?.fileName
@@ -115,6 +127,14 @@ export function ImportProgressPill() {
         restore.focus()
         return
       }
+      // A keyboard user who tabbed in from a page control should continue from
+      // that control (the pill is DOM-last), not jump back to the top via the
+      // main landmark. Pointer/programmatic focus falls through to <main>.
+      const previous = returnFocusRef.current
+      if (previous?.isConnected) {
+        previous.focus({ preventScroll: true })
+        return
+      }
       // preventScroll: focusing the full-page landmark must not jump the page
       // back to the top after a bottom-of-page dismissal.
       document
@@ -152,6 +172,7 @@ export function ImportProgressPill() {
         tabIndex={-1}
         role="region"
         aria-label="Import-Fortschritt"
+        onFocus={rememberFocus}
         ref={setPillNode}
         style={pillStyle}
         // Below dialogs/sheets and the mobile agent dock (z-50), above content.
@@ -188,6 +209,7 @@ export function ImportProgressPill() {
       tabIndex={-1}
       role="region"
       aria-label="Import-Fortschritt"
+      onFocus={rememberFocus}
       ref={setPillNode}
       style={pillStyle}
       // Below dialogs/sheets and the mobile agent dock (z-50), above content.

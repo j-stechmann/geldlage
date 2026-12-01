@@ -171,6 +171,56 @@ export function readDismissed(storageId: string): DismissedEntry[] | null {
   return parseDismissed(readStorage(dismissedStorageKey(storageId)))
 }
 
+/**
+ * Both copies for a mutation: an entry can exist only in the older copy
+ * (quota-frozen write) while another exists only in the newer one, so merging
+ * before writing must not drop either set.
+ */
+function readDismissedCopies(storageId: string): DismissedEntry[][] {
+  const key = dismissedStorageKey(storageId)
+  return [
+    parseDismissed(readRaw("local", key)),
+    parseDismissed(readRaw("session", key)),
+  ].filter((entries): entries is DismissedEntry[] => entries !== null)
+}
+
+/** Union by batch id, keeping the higher completion epoch. */
+function mergeDismissedCopies(copies: DismissedEntry[][]): DismissedEntry[] {
+  const byId = new Map<string, DismissedEntry>()
+  for (const entries of copies) {
+    for (const entry of entries) {
+      const existing = byId.get(entry.id)
+      if (
+        !existing ||
+        (entry.completedAt ?? "") >= (existing.completedAt ?? "")
+      ) {
+        byId.set(entry.id, entry)
+      }
+    }
+  }
+  return [...byId.values()]
+}
+
+/**
+ * Keep the newest completion epochs, not whichever copy was merged last;
+ * equal/null epochs keep insertion order. Used by both writes and removals so
+ * a union can never grow past the documented 50-entry bound.
+ */
+function trimDismissedEntries(entries: DismissedEntry[]): DismissedEntry[] {
+  if (entries.length <= MAX_TRACKED_DISMISSALS) return entries
+  return entries
+    .map((entry, index) => ({
+      entry,
+      index,
+      time: entry.completedAt ?? "",
+    }))
+    .sort((a, b) =>
+      a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
+    )
+    .slice(-MAX_TRACKED_DISMISSALS)
+    .map(({ entry }) => entry)
+}
+
 export function isDismissedByEntry(
   entries: DismissedEntry[],
   batch: ImportBatchRow
@@ -190,7 +240,7 @@ export function writeDismissed(
   newlyDismissed: DismissedEntry[]
 ) {
   const merged = new Map<string, DismissedEntry>()
-  for (const entry of readDismissed(storageId) ?? []) {
+  for (const entry of mergeDismissedCopies(readDismissedCopies(storageId))) {
     merged.set(entry.id, entry)
   }
   for (const entry of newlyDismissed) {
@@ -207,7 +257,7 @@ export function writeDismissed(
   }
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries: [...merged.values()].slice(-MAX_TRACKED_DISMISSALS),
+    entries: trimDismissedEntries([...merged.values()]),
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -216,22 +266,19 @@ export function writeDismissed(
 }
 
 /**
- * Undo a dismissal so the pill can be shown again. The newer copy may already
- * lack the entry while the older (or quota-frozen) copy still carries it;
- * mirroring the newer copy to both (not only writing when it changed) clears
- * the stale entry before a new tab can resurrect it.
+ * Undo a dismissal so the pill can be shown again. Union both storage copies
+ * first (an entry can live only in the older/quota-frozen one), remove the
+ * requested id, then write the union to both so a new tab cannot resurrect
+ * it and unrelated dismissals are not dropped.
  */
 export function removeDismissed(storageId: string, id: string) {
-  // The newer copy is authoritative for reads. Write its filtered entries to
-  // *both* copies even when the id was absent there: the older/quota-frozen
-  // copy may still carry the entry, and a new tab would otherwise resurrect
-  // it. (If the newer copy had already removed another id, mirroring it also
-  // propagates that removal.)
-  const entries = readDismissed(storageId)
-  if (!entries) return
+  const copies = readDismissedCopies(storageId)
+  if (copies.length === 0) return
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries: entries.filter((entry) => entry.id !== id),
+    entries: trimDismissedEntries(
+      mergeDismissedCopies(copies).filter((entry) => entry.id !== id)
+    ),
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -258,15 +305,28 @@ export function isAcknowledged(
 
 /** Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES. */
 function trimBatches(batches: Record<string, string>): AckStore {
-  const ids = Object.keys(batches)
-  if (ids.length <= MAX_TRACKED_BATCHES) {
+  const entries = Object.entries(batches)
+  if (entries.length <= MAX_TRACKED_BATCHES) {
     return { version: ACK_STORE_VERSION, batches }
   }
-  const kept: Record<string, string> = {}
-  for (const id of ids.slice(ids.length - MAX_TRACKED_BATCHES)) {
-    kept[id] = batches[id]
-  }
-  return { version: ACK_STORE_VERSION, batches: kept }
+  // Capacity is by marker time, not by whichever copy happened to be merged
+  // last: a full older session store must not evict 25 newer local markers.
+  // Equal timestamps keep insertion order (Array#sort is stable), preserving
+  // the "least recently acknowledged" tie-break.
+  const kept = entries
+    .map(([id, marker], index) => ({
+      id,
+      marker,
+      index,
+      time: markerTime(marker),
+    }))
+    .sort((a, b) =>
+      a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
+    )
+    .slice(-MAX_TRACKED_BATCHES)
+  const next: Record<string, string> = {}
+  for (const { id, marker } of kept) next[id] = marker
+  return { version: ACK_STORE_VERSION, batches: next }
 }
 
 /** Timestamp part of a `${status}:${updatedAt}` marker. */
@@ -362,6 +422,22 @@ export function readAckStore(storageId: string): AckStore | null {
   const stores = readAckStores(storageId)
   if (stores.length === 0) return null
   return stores.reduce((merged, store) => mergeAckStores(merged, store))
+}
+
+/**
+ * Drop one acknowledged marker. Used when a locally started batch turns out
+ * to be the terminal outcome the first-visit bootstrap silently suppressed:
+ * the upload's 202 can arrive after the bootstrap, so the live poll must be
+ * able to announce the just-finished import instead of finding its own ack.
+ */
+export function removeAcknowledged(storageId: string, id: string) {
+  const key = ackStorageKey(storageId)
+  for (const area of ["local", "session"] as const) {
+    const store = parseAckStore(readRaw(area, key))
+    if (!store || !Object.hasOwn(store.batches, id)) continue
+    delete store.batches[id]
+    writeRaw(area, key, JSON.stringify({ ...store, savedAt: Date.now() }))
+  }
 }
 
 /**

@@ -68,11 +68,14 @@ problem is discovery, not progress transport.
      real epoch). The active control is a minimize (minus) button that confirms
      "Import läuft weiter"; only a terminal/unknown-status hint uses the close
      X. Hiding moves focus to the history restore control when present, else
-     to the main landmark, never `<body>`. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
-     persisted epoch as covering the same or an older snapshot, and only a
-     higher live epoch as a new run, so a stale tab cannot resurrect a batch
-     another tab already dismissed for a newer run (an explicit "Fortschritt
-     anzeigen" still clears it).
+     to the control that had keyboard focus before the pill, else to the main
+     landmark — never `<body>` or a jump back to the page top. Writes and
+     removals union both storage copies by batch id (keeping the higher
+     `completedAt` epoch) before rewriting both and trimming to the newest 50
+     epochs; reads treat a persisted epoch as covering the same or an older
+     snapshot, and only a higher live epoch as a new run, so a stale tab
+     cannot resurrect a batch dismissed for a newer run (an explicit
+     "Fortschritt anzeigen" still clears it).
 
 3. **Announcement policy.** A browser with an existing ack store announces
    every unacknowledged outcome in the window, oldest first; toasts for outcomes

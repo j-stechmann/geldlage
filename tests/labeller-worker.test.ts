@@ -724,6 +724,24 @@ describe("retry requeue", () => {
         .get()?.status
     ).toBe("labeling")
   })
+
+  it("re-points a failed batch and clears its stale error", () => {
+    const batchId = seedBatch("failed")
+    db.update(importBatches)
+      .set({ error: "interrupted by server restart" })
+      .where(eq(importBatches.id, batchId))
+      .run()
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({ status: importBatches.status, error: importBatches.error })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()
+    ).toEqual({ status: "labeling", error: null })
+  })
 })
 
 describe("computeLabelCounters", () => {

@@ -193,9 +193,10 @@ Manual assignment in the transactions table **learns a rule** from the exact
   `DELETE /api/labels/[id]`).
 - **Manual retry** — `POST /api/labels/retry` resets `failed`/pending rows
   with `attempts >= cap` to `pending / attempts 0`, and re-points owning
-  completed batches to `labeling` (like label deletion / rule apply) so the
-  import pill resumes and the batch completes again; the worker already
-  re-claims failed rows below the cap.
+  completed or failed batches to `labeling` (like label deletion / rule apply;
+  a failed batch's stale error is cleared) so the import pill resumes and the
+  batch completes again; the worker already re-claims failed rows below the
+  cap.
 
 ## Name validation
 

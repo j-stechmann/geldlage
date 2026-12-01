@@ -19,6 +19,7 @@ import {
   mergeAckStores,
   readAckStore,
   readDismissed,
+  removeAcknowledged,
   removeDismissed,
   withAcknowledged,
   writeAckStore,
@@ -197,6 +198,12 @@ export function ActiveImportProvider({
   const pendingShownRef = React.useRef<Set<string>>(new Set())
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
+  /**
+   * Terminal outcomes the first-visit bootstrap acknowledged silently. If the
+   * upload's 202 arrives later and starts polling one of them, that is live
+   * news for this tab, not history: drop the marker so the query announces.
+   */
+  const firstVisitSuppressedIdsRef = React.useRef<Set<string>>(new Set())
   /** Newest terminal outcome observed in this tab (acked or not). */
   const newestOutcomeRef = React.useRef<Pick<
     ImportBatchRow,
@@ -365,6 +372,9 @@ export function ActiveImportProvider({
           )
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
+          if (firstVisit) {
+            firstVisitSuppressedIdsRef.current.add(terminal.id)
+          }
         }
       }
       writeAckStore(storageId, ackStoreRef.current)
@@ -527,6 +537,14 @@ export function ActiveImportProvider({
   ])
 
   const startPolling = React.useCallback((batchId: string) => {
+    // A local upload's 202 can arrive after the first-visit bootstrap already
+    // silently acknowledged the batch as history. The user started it in this
+    // tab, so let the live query announce the terminal outcome.
+    if (firstVisitSuppressedIdsRef.current.delete(batchId)) {
+      delete ackStoreRef.current.batches[batchId]
+      const storageId = storageIdRef.current
+      if (storageId !== null) removeAcknowledged(storageId, batchId)
+    }
     setManualBatchId(batchId)
     setObservedManualIds((prev) => {
       const next = new Set(prev)

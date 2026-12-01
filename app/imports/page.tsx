@@ -279,6 +279,17 @@ function HistoryTable() {
     }
   )
 
+  const historyError = (message: string) => (
+    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <p role="alert" className="text-sm text-destructive">
+        {message}
+      </p>
+      <Button variant="outline" size="sm" onClick={() => void refetch()}>
+        Erneut versuchen
+      </Button>
+    </div>
+  )
+
   return (
     <Card>
       <CardHeader>
@@ -288,87 +299,92 @@ function HistoryTable() {
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Lädt…</p>
         ) : isError && data === undefined ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 py-6">
-            <p role="alert" className="text-sm text-destructive">
-              Der Import-Verlauf konnte nicht geladen werden.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => void refetch()}>
-              Erneut versuchen
-            </Button>
-          </div>
-        ) : (data?.batches.length ?? 0) === 0 ? (
-          <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-            <FileSpreadsheet className="size-4" /> Noch keine Imports.
-          </p>
+          historyError("Der Import-Verlauf konnte nicht geladen werden.")
         ) : (
-          <div className="space-y-2">
-            {data!.batches.map((b) => (
-              <div
-                key={b.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{b.fileName}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Erstellt {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
-                    {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)}
-                    {b.rowsUpdated > 0
-                      ? ` · ${b.rowsUpdated} aktualisiert`
-                      : ""}
-                    {isTerminalImportStatus(b.status) &&
-                    missingCategorySummary(b)
-                      ? ` · ${missingCategorySummary(b)}`
-                      : ""}
-                    {isTerminalImportStatus(b.status)
-                      ? ` · Beendet ${new Date(b.updatedAt).toLocaleString(
-                          "de-DE"
-                        )}`
-                      : ""}
-                  </p>
-                  {(b.status === "failed" || b.error) && (
-                    <p className="mt-1 text-xs break-words text-destructive">
-                      {importErrorText(b.error)}
-                    </p>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {isPollableImportStatus(b.status) &&
-                    b.id !== activeBatchId && (
-                      <Button
-                        id={`import-restore-${b.id}`}
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Fortschritt anzeigen: ${b.fileName}`}
-                        onClick={() => {
-                          // Hand the row over as a placeholder: the pill shows
-                          // immediately and records the run's real completedAt
-                          // epoch if dismissed before the query resolves.
-                          showBatch(b.id, b)
-                          requestAnimationFrame(() => {
-                            document
-                              .getElementById("import-progress-pill")
-                              ?.focus()
-                          })
-                        }}
-                      >
-                        Fortschritt anzeigen
-                      </Button>
-                    )}
-                  <Badge
-                    variant={
-                      b.status === "failed"
-                        ? "destructive"
-                        : b.status === "completed"
-                          ? "secondary"
-                          : "default"
-                    }
+          <>
+            {isError
+              ? historyError(
+                  "Der Import-Verlauf konnte nicht aktualisiert werden."
+                )
+              : null}
+            {(data?.batches.length ?? 0) === 0 ? (
+              <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+                <FileSpreadsheet className="size-4" /> Noch keine Imports.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {data!.batches.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
                   >
-                    {importHistoryStatusLabel(b.status)}
-                  </Badge>
-                </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {b.fileName}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Erstellt {new Date(b.createdAt).toLocaleString("de-DE")}{" "}
+                        · {b.rowsImported} neu ·{" "}
+                        {duplicateLabel(b.rowsDuplicate)}
+                        {b.rowsUpdated > 0
+                          ? ` · ${b.rowsUpdated} aktualisiert`
+                          : ""}
+                        {isTerminalImportStatus(b.status) &&
+                        missingCategorySummary(b)
+                          ? ` · ${missingCategorySummary(b)}`
+                          : ""}
+                        {isTerminalImportStatus(b.status)
+                          ? ` · Beendet ${new Date(b.updatedAt).toLocaleString(
+                              "de-DE"
+                            )}`
+                          : ""}
+                      </p>
+                      {(b.status === "failed" || b.error) && (
+                        <p className="mt-1 text-xs break-words text-destructive">
+                          {importErrorText(b.error)}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {isPollableImportStatus(b.status) &&
+                        b.id !== activeBatchId && (
+                          <Button
+                            id={`import-restore-${b.id}`}
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Fortschritt anzeigen: ${b.fileName}`}
+                            onClick={() => {
+                              // Hand the row over as a placeholder: the pill shows
+                              // immediately and records the run's real completedAt
+                              // epoch if dismissed before the query resolves.
+                              showBatch(b.id, b)
+                              requestAnimationFrame(() => {
+                                document
+                                  .getElementById("import-progress-pill")
+                                  ?.focus()
+                              })
+                            }}
+                          >
+                            Fortschritt anzeigen
+                          </Button>
+                        )}
+                      <Badge
+                        variant={
+                          b.status === "failed"
+                            ? "destructive"
+                            : b.status === "completed"
+                              ? "secondary"
+                              : "default"
+                        }
+                      >
+                        {importHistoryStatusLabel(b.status)}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </CardContent>
     </Card>

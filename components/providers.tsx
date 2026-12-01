@@ -1,7 +1,7 @@
 "use client"
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DragDropProvider } from "@/components/drag-drop-provider"
 import {
@@ -44,6 +44,9 @@ function AppToaster() {
   const offset = useMemo(
     () => ({
       right: "calc(16px + var(--agent-dock-width, 0px))",
+      // Only used by the top-center mobile-dock position: clear the dock's
+      // header + close control.
+      top: "7rem",
       ...(activeBatchId
         ? { bottom: "calc(var(--import-pill-height, 184px) + 32px)" }
         : {}),
@@ -57,6 +60,14 @@ function AppToaster() {
       // toast would cover its composer. Keep notifications at the top while
       // it is open, and on the usual bottom-right stack otherwise.
       position={mobile && dockOpen ? "top-center" : "bottom-right"}
+      // Cap the fixed 356px Sonner width to the remaining page column so a
+      // wide dock cannot push the toast's left edge off-screen.
+      style={
+        {
+          "--width":
+            "min(356px, calc(100vw - 2rem - var(--agent-dock-width, 0px)))",
+        } as CSSProperties
+      }
       offset={offset}
       mobileOffset={offset}
     />

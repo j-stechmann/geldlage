@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
+import { and, desc, eq, sql } from "drizzle-orm"
 import { createTestDb, migrateSchema, type Db } from "@/lib/db"
+import { ACTIVE_IMPORT_STATUS_SQL, importBatches } from "@/lib/db/schema"
 import { seedUser } from "./helpers"
 
 function indexNames(db: Db): string[] {
@@ -24,9 +26,22 @@ function queryPlan(db: Db, sql: string, ...params: unknown[]): string {
     .join("\n")
 }
 
-const ACTIVE_QUERY = `SELECT * FROM import_batches
-  WHERE user_id = ? AND status IN ('parsing', 'importing', 'labeling')
-  ORDER BY created_at DESC, id DESC LIMIT 1`
+/** The route's actual Drizzle query (literal statuses, bound user id). */
+function activeQuery(db: Db, userId: number) {
+  return db
+    .select()
+    .from(importBatches)
+    .where(
+      and(
+        eq(importBatches.userId, userId),
+        sql`${importBatches.status} IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`
+      )
+    )
+    .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
+    .limit(1)
+    .toSQL()
+}
+
 const TERMINAL_QUERY = `SELECT * FROM import_batches
   WHERE user_id = ? AND status IN ('completed', 'failed')
     AND updated_at >= '2025-01-01T00:00:00.000Z'
@@ -107,13 +122,14 @@ describe("import batch indexes", () => {
       // Production does not run ANALYZE, so pin the no-stats plan first: the
       // partial active index is user-scoped and already ordered, so even the
       // oldest (stuck) active row is one range scan with no sort.
-      const activePlan = queryPlan(db, ACTIVE_QUERY, userId)
+      const active = activeQuery(db, userId)
+      const activePlan = queryPlan(db, active.sql, ...active.params)
       expect(activePlan).toContain("import_batches_user_active_created_id_idx")
       expect(activePlan).not.toContain("TEMP B-TREE")
       expect(activePlan.split("\n")).not.toContain("SCAN import_batches")
 
       db.$client.exec("ANALYZE")
-      const activeAnalyzedPlan = queryPlan(db, ACTIVE_QUERY, userId)
+      const activeAnalyzedPlan = queryPlan(db, active.sql, ...active.params)
       expect(activeAnalyzedPlan).toContain(
         "import_batches_user_active_created_id_idx"
       )

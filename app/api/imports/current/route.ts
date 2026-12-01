@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
-import { and, desc, eq, gte, inArray } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm"
 import { getDb } from "@/lib/db"
-import { importBatches } from "@/lib/db/schema"
+import { ACTIVE_IMPORT_STATUS_SQL, importBatches } from "@/lib/db/schema"
 import { withLabelCountersMany } from "@/lib/import/counters"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
 import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
 import {
-  ACTIVE_IMPORT_STATUSES,
   IMPORT_RECENT_OUTCOME_LIMIT,
   TERMINAL_IMPORT_STATUSES,
   type ImportBootstrapResponse,
@@ -64,7 +63,10 @@ export async function GET(request: NextRequest) {
         .where(
           and(
             eq(importBatches.userId, session.uid),
-            inArray(importBatches.status, [...ACTIVE_IMPORT_STATUSES])
+            // Literal statuses (not bound parameters) so SQLite can prove the
+            // partial active-import index predicate; the constants come from
+            // the same tuple as the DDL.
+            sql`${importBatches.status} IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`
           )
         )
         .orderBy(desc(importBatches.createdAt), desc(importBatches.id))

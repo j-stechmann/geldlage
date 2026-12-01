@@ -52,10 +52,12 @@ export async function POST(request: NextRequest) {
       account = peekAccount(content)
     } catch (err) {
       const status = err instanceof CsvParseError ? 400 : 500
-      // The client only sees a generic code for unexpected inspection
-      // failures; keep the technical detail in the server log (the same
-      // contract as an unknown persisted job error).
-      if (!(err instanceof CsvParseError)) {
+      // The client maps known parser messages to German and falls back to a
+      // generic sentence for the rest; keep the raw detail in the server log
+      // either way (the same contract as an unknown persisted job error).
+      if (err instanceof CsvParseError) {
+        console.warn("[api/imports] invalid CSV:", err.message)
+      } else {
         console.error("[api/imports] inspect failed:", err)
       }
       return NextResponse.json(

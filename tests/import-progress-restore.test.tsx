@@ -684,6 +684,34 @@ describe("import progress discovery", () => {
     ).toHaveLength(2)
   })
 
+  it("shows a retryable banner over cached history when a refetch fails", async () => {
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", json: { batches: [] }, once: true },
+      { url: "/api/imports/history", status: 500, json: {} },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(await screen.findByText("Noch keine Imports.")).toBeInTheDocument()
+    void queryClient.invalidateQueries({ queryKey: ["imports"] })
+    expect(
+      await screen.findByText(
+        "Der Import-Verlauf konnte nicht aktualisiert werden."
+      )
+    ).toBeInTheDocument()
+    // The cached (empty) history stays visible rather than masquerading as a
+    // fresh, successfully loaded empty history.
+    expect(screen.getByText("Noch keine Imports.")).toBeInTheDocument()
+  })
+
   it("keeps the retry failure copy German and hides the raw error", async () => {
     const error = vi.spyOn(toast, "error")
     stubFetch([
@@ -961,6 +989,51 @@ describe("import progress discovery", () => {
       expect(storedAcks()?.batches[local.id]).toBe(marker(local))
     )
     expect(success).toHaveBeenCalledTimes(1)
+  })
+
+  it("announces a local completion when the upload 202 arrives after the bootstrap", async () => {
+    const success = vi.spyOn(toast, "success")
+    const local = batch({ id: "local", status: "completed" })
+    let releaseLocal!: () => void
+    const localGate = new Promise<void>((resolve) => {
+      releaseLocal = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [local] }),
+      },
+      { url: "/api/imports/local", json: local, gate: localGate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    // First visit silently acks the snapshot outcome as history...
+    await waitFor(() =>
+      expect(storedAcks()?.batches[local.id]).toBe(marker(local))
+    )
+    // ...then the delayed upload 202 starts the local batch. It is this tab's
+    // import, so its completion must still be announced.
+    fireEvent.click(screen.getByText("start"))
+    releaseLocal()
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
   })
 
   it("announces an older failure while a newer import is active", async () => {
@@ -2115,6 +2188,36 @@ describe("import progress discovery", () => {
     expect(
       screen.getByRole("button", { name: "Fortschritt anzeigen: umsatz.csv" })
     ).toBeInTheDocument()
+  })
+
+  it("returns keyboard focus to the control that preceded the pill", async () => {
+    const active = batch()
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderWithQuery(
+      createElement(
+        "div",
+        null,
+        createElement("button", { id: "page-control" }, "page"),
+        createElement(
+          ActiveImportProvider,
+          null,
+          createElement(ImportProgressPill)
+        )
+      )
+    )
+
+    const dismiss = await screen.findByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    const page = screen.getByText("page")
+    fireEvent.focusIn(dismiss, { relatedTarget: page })
+    fireEvent.click(dismiss)
+
+    await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
   })
 
   it("focuses main after hiding a terminal hint with no restore row", async () => {
@@ -3649,6 +3752,40 @@ describe("import browser store", () => {
     )
   })
 
+  it("keeps the newest markers when two full copies are unioned", () => {
+    const local: Record<string, string> = {}
+    const session: Record<string, string> = {}
+    for (let i = 0; i < 25; i++) {
+      local[`local-${i}`] = marker(
+        batch({
+          id: `local-${i}`,
+          status: "completed",
+          updatedAt: new Date(Date.UTC(2026, 0, 1, 12, i)).toISOString(),
+        })
+      )
+      session[`session-${i}`] = marker(
+        batch({
+          id: `session-${i}`,
+          status: "completed",
+          updatedAt: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString(),
+        })
+      )
+    }
+    localStorage.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 1, batches: local })
+    )
+    sessionStorage.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 2, batches: session })
+    )
+
+    const store = readAckStore(STORAGE_ID_1)
+    expect(Object.keys(store!.batches)).toHaveLength(25)
+    expect(store!.batches["local-0"]).toBe(local["local-0"])
+    expect(store!.batches["session-0"]).toBeUndefined()
+  })
+
   it("treats a newer marker as acknowledging an older snapshot", () => {
     const older = batch({
       id: "batch-a",
@@ -3755,7 +3892,10 @@ describe("import browser store", () => {
       JSON.stringify({
         version: 1,
         savedAt: 1,
-        entries: [{ id: "batch-a", completedAt: null }],
+        entries: [
+          { id: "batch-a", completedAt: null },
+          { id: "batch-c", completedAt: null },
+        ],
       })
     )
     sessionStorage.setItem(
@@ -3763,14 +3903,17 @@ describe("import browser store", () => {
       JSON.stringify({
         version: 1,
         savedAt: 2,
-        entries: [{ id: "batch-b", completedAt: null }],
+        entries: [
+          { id: "batch-a", completedAt: null },
+          { id: "batch-b", completedAt: null },
+        ],
       })
     )
 
     removeDismissed(STORAGE_ID_1, "batch-a")
 
-    // The newer (session) copy never had batch-a; the older local copy did and
-    // must be cleared too, or a new tab would resurrect the dismissal.
+    // The newer (session) copy never had batch-c; the older local copy did.
+    // Unioning first preserves it while removing batch-a from both copies.
     for (const area of [localStorage, sessionStorage]) {
       const entries = (
         JSON.parse(area.getItem(DISMISSED_KEY_1) as string) as {
@@ -3778,10 +3921,87 @@ describe("import browser store", () => {
         }
       ).entries.map((entry) => entry.id)
       expect(entries).not.toContain("batch-a")
+      expect(entries).toEqual(expect.arrayContaining(["batch-b", "batch-c"]))
     }
-    expect(readDismissed(STORAGE_ID_1)?.map((entry) => entry.id)).toContain(
-      "batch-b"
+  })
+
+  it("keeps a higher epoch that exists only in the other dismissal copy", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [{ id: "batch-a", completedAt: "2026-01-01T10:00:00.000Z" }],
+      })
     )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 2,
+        entries: [{ id: "batch-a", completedAt: "2026-01-01T11:00:00.000Z" }],
+      })
+    )
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-b", completedAt: null }])
+
+    for (const area of [localStorage, sessionStorage]) {
+      const entries = (
+        JSON.parse(area.getItem(DISMISSED_KEY_1) as string) as {
+          entries: Array<{ id: string; completedAt: string | null }>
+        }
+      ).entries
+      expect(entries.find((entry) => entry.id === "batch-a")).toEqual({
+        id: "batch-a",
+        completedAt: "2026-01-01T11:00:00.000Z",
+      })
+      expect(entries.map((entry) => entry.id)).toContain("batch-b")
+    }
+  })
+
+  it("trims a two-copy dismissal union by completion epoch", () => {
+    const local = Array.from({ length: 25 }, (_, i) => ({
+      id: `local-${i}`,
+      completedAt: new Date(Date.UTC(2026, 0, 1, 12, i)).toISOString(),
+    }))
+    const session = Array.from({ length: 25 }, (_, i) => ({
+      id: `session-${i}`,
+      completedAt: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString(),
+    }))
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 1, entries: local })
+    )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 2, entries: session })
+    )
+
+    writeDismissed(STORAGE_ID_1, [
+      { id: "new", completedAt: "2026-01-01T13:00:00.000Z" },
+    ])
+
+    for (const area of [localStorage, sessionStorage]) {
+      const entries = (
+        JSON.parse(area.getItem(DISMISSED_KEY_1) as string) as {
+          entries: Array<{ id: string }>
+        }
+      ).entries
+      expect(entries).toHaveLength(50)
+      expect(entries.map((entry) => entry.id)).toContain("local-0")
+      expect(entries.map((entry) => entry.id)).not.toContain("session-0")
+      expect(entries.map((entry) => entry.id)).toContain("new")
+    }
+
+    removeDismissed(STORAGE_ID_1, "not-present")
+    for (const area of [localStorage, sessionStorage]) {
+      const entries = (
+        JSON.parse(area.getItem(DISMISSED_KEY_1) as string) as {
+          entries: unknown[]
+        }
+      ).entries
+      expect(entries).toHaveLength(50)
+    }
   })
 
   it("evicts the oldest persisted dismissals beyond the bounded capacity", () => {

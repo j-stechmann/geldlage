@@ -262,9 +262,10 @@ makes it discoverable.
 Dropzone (file picker + per-page drop), the active import card (stage,
 two progress bars: rows `(imported+duplicate+updated)/total` and labels
 `(done+failed)/total`), and history with a retry-labeling button for
-exhausted rows. Retrying re-points owning completed batches to `labeling`
-(same as label deletion/rule apply), so the pill resumes and the batch
-completes again instead of leaving a stale terminal summary behind.
+exhausted rows. Retrying re-points owning completed or failed batches to
+`labeling` (same as label deletion/rule apply; a failed batch's stale error is
+cleared), so the pill resumes and the batch completes again instead of
+leaving a stale terminal summary behind.
 
 **Drag-and-drop** works globally: `components/drag-drop-provider.tsx` listens
 on window-level `dragenter/dragover/dragleave/drop` with a drag counter (to
@@ -435,11 +436,14 @@ read-merge-write and keep the newer marker when two tabs advanced the same
 batch, so another tab's acknowledgments are not overwritten. If
 `localStorage` is unavailable (or a quota-blocked write leaves a stale copy),
 the same data falls back to `sessionStorage`; both copies carry a `savedAt`.
-Acknowledgment reads merge both copies (newest marker per batch), so a
-quota-blocked copy cannot hide a marker the other one has; dismissal reads
-prefer the newer copy, and an explicit removal mirrors the newer copy's
-entries to both (a copy that cannot be written keeps the stale entry until it
-can be). Keeping one marker per batch (rather than a single slot) means
+Acknowledgment reads merge both copies (newest marker per batch, keeping the
+25 newest by marker time), so a quota-blocked copy cannot hide a marker the
+other one has. Dismissal reads still prefer the newer copy for display;
+writes and explicit removals union both copies by batch id (highest completion
+epoch) before rewriting both, so entries that exist only in the quota-frozen
+copy are not dropped, and the union is trimmed to the 50 newest completion
+epochs. A copy that cannot be written keeps the stale entry until it can be.
+Keeping one marker per batch (rather than a single slot) means
 acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast. The stores are bounded: the newest 25 acknowledgments and
 the newest 50 persisted dismissals are kept, so an extremely long-lived
@@ -498,7 +502,9 @@ labeled (an active batch's label includes "Import läuft weiter") and is 32px
 instead of the old 24px target. Each history-row restore button names the
 batch file it re-opens, focuses the restored pill, and hiding the pill moves
 focus to that restore control when the imports row is on screen, otherwise to
-the `<main>` landmark (the dismiss control never strands focus on `<body>`).
+the control that had keyboard focus before the pill was entered, and only as a
+last resort to the `<main>` landmark (the dismiss control never strands focus
+on `<body>` or jumps a keyboard user back to the top).
 The pill sits
 at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
 (`z-50`), above page content. On desktop it centers over the page column, not
@@ -508,10 +514,11 @@ composer. The pill publishes its measured height as `--import-pill-height`;
 the toast stack lifts by that height plus a gap and `<main>` reserves the same
 bottom space, so a wrapped, zoomed or error-heavy pill does not cover the last
 row or have a toast overlap its summary. The bottom-right toast stack also
-subtracts the dock width, so it stays over the page column instead of the
-composer; while the full-screen mobile dock is open it moves to the top-center
-instead of covering the composer. Sonner's own container is labeled
-"Benachrichtigungen".
+subtracts the dock width and caps its 356px width to the remaining page
+column, so it stays over the page instead of covering the composer or running
+off-screen; while the full-screen mobile dock is open it moves to the
+top-center below the dock header/close control instead of covering the
+composer. Sonner's own container is labeled "Benachrichtigungen".
 
 ## Header nav & session chip
 
