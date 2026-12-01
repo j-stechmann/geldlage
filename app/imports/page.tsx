@@ -299,6 +299,7 @@ function HistoryTable() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Fortschritt anzeigen: ${b.fileName}`}
                         onClick={() => showBatch(b.id)}
                       >
                         Fortschritt anzeigen

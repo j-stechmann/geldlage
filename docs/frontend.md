@@ -404,9 +404,11 @@ exhausted-pending rows reads "3 ohne Kategorie" everywhere it is shown.
 
 Outcomes are recorded in `localStorage` under a per-identity key
 (`geldlage.import.acknowledged.<storageId>`) as `{version: 1, savedAt, batches}`, where
-`batches` maps each batch id to its status + `updatedAt`. `<storageId>` is an
-opaque hash of the OIDC issuer + subject returned by the bootstrap endpoint,
-not `users.id`: the numeric key is an `AUTOINCREMENT` value that can be
+`batches` maps each batch id to its status + `updatedAt` (the persistence and
+merge rules live in `lib/import/browser-store.ts`, not in the provider).
+`<storageId>` is an opaque hash of the OIDC issuer + subject returned by the
+bootstrap endpoint, not `users.id`: the numeric key is an `AUTOINCREMENT`
+value that can be
 recycled after a fresh-start DB wipe. The namespace derives from the
 configured OIDC issuer, so changing `OIDC_ISSUER_URL` intentionally starts a
 fresh browser namespace (acks/dismissals reset once). Writes are best-effort
@@ -452,8 +454,9 @@ user dismisses it.
 hidden polite status that announces the filename + stage on discovery and on
 active-stage changes (never on the 1 Hz counters; terminal outcomes are
 toast-only so they are not announced twice), both progress bars have accessible
-names, and the dismiss control is labeled (an active batch's label includes
-"Import läuft weiter"). It sits at `z-30` — below dialogs/sheets and the
+names, the dismiss control is labeled (an active batch's label includes
+"Import läuft weiter"), and each history-row restore button names the batch
+file it re-opens. It sits at `z-30` — below dialogs/sheets and the
 full-screen mobile agent dock (`z-50`), above page content — so a restored
 pill cannot cover a chat composer or dialog controls. The toast stack lifts
 above a visible pill (bottom offset 190px) so a completion toast cannot cover

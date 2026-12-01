@@ -1,6 +1,11 @@
 /**
- * Client-safe import presentation helpers (status labels + fallbacks).
- * Do not import `lib/db`/drizzle here: the pill, page and routes share it.
+ * Client-safe import status vocabulary and presentation helpers.
+ *
+ * The canonical wire vocabulary lives in `lib/contracts/imports.ts`; the
+ * tuples below are the shared domain groupings: the bootstrap/history routes
+ * need active vs. terminal, and startup recovery needs the stuck stages. The
+ * German labels and poll decision stay here so the pill, page, routes and the
+ * pipeline all read one source. Do not import `lib/db`/drizzle here.
  */
 import { IMPORT_STATUSES, type ImportStatus } from "@/lib/contracts/imports"
 

@@ -85,7 +85,7 @@ problem is discovery, not progress transport.
   identity, which advances only when the batch actually finishes again.
 - **Age cutoff for active batches** — would hide exactly the stuck `labeling`
   batch this feature exists to restore. The cost is bounded to one 1 Hz
-  request per visible tab while the batch is active.
+  request per observed active batch per visible tab.
 
 ## Consequences
 

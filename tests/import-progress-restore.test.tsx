@@ -9,6 +9,7 @@ import {
 } from "@/components/active-import-provider"
 import type { ImportBatchRow } from "@/lib/contracts/imports"
 import { ImportProgressPill } from "@/components/import-progress-pill"
+import ImportsPage from "@/app/imports/page"
 import {
   renderWithQuery,
   stubFetch,
@@ -372,6 +373,44 @@ describe("import progress discovery", () => {
       expect(storedAcks()?.batches[completed.id]).toBe(marker(completed))
     )
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it("names the history restore control with the batch file", async () => {
+    const pending = batch({
+      id: "pending",
+      fileName: "pending.csv",
+      status: "labeling",
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", json: { batches: [pending] } },
+    ])
+
+    renderWithQuery(
+      createElement(ActiveImportProvider, null, createElement(ImportsPage))
+    )
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Fortschritt anzeigen: pending.csv",
+      })
+    ).toBeInTheDocument()
+  })
+
+  it("treats a corrupt dismissal store as no dismissals", async () => {
+    const active = batch()
+    localStorage.setItem(DISMISSED_KEY_1, "{not json")
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderProvider()
+
+    // The unreadable store must not crash the provider nor hide a live batch.
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
   })
 
   it("announces a failure that landed while the page was away, once", async () => {
@@ -740,6 +779,54 @@ describe("import progress discovery", () => {
     expect(
       await screen.findByText("Kategorien werden ermittelt…")
     ).toBeInTheDocument()
+  })
+
+  it("keeps the local pill when a refetch fails after data arrived", async () => {
+    const discovered = batch({ id: "discovered", fileName: "other.csv" })
+    const local = batch({ id: "local", fileName: "local.csv" })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: discovered }) },
+      { url: "/api/imports/discovered", json: discovered },
+      // First poll succeeds; later refetches hit a transient server blip.
+      { url: "/api/imports/local", json: local, once: true },
+      { url: "/api/imports/local", status: 500 },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(await screen.findByText("other.csv")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("start"))
+    expect(await screen.findByText("local.csv")).toBeInTheDocument()
+
+    await queryClient.refetchQueries({ queryKey: ["import", "local"] })
+    await waitFor(() =>
+      expect(queryClient.getQueryState(["import", "local"])?.status).toBe(
+        "error"
+      )
+    )
+    // A failed background refetch must not blank the last good row or hand
+    // the pill to the discovered batch.
+    await waitFor(() =>
+      expect(screen.getByText("local.csv")).toBeInTheDocument()
+    )
+    expect(screen.queryByText("other.csv")).not.toBeInTheDocument()
   })
 
   it("does not resurrect a dismissed discovered batch after a remount", async () => {
