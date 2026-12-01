@@ -56,9 +56,9 @@ problem is discovery, not progress transport.
      already dismissed for a newer run.
 
 3. **Announcement policy.** A browser with an existing ack store announces
-   every unacknowledged outcome in the window, oldest first; replayed toasts
-   carry the outcome's relative age so a stale outcome is not mistaken for a
-   live one. A first visit (no store yet) silently acknowledges the history
+   every unacknowledged outcome in the window, oldest first; toasts for outcomes
+   older than a minute carry the outcome's relative age so a stale outcome is
+   not mistaken for a live one, whichever path surfaced it. A first visit (no store yet) silently acknowledges the history
    and surfaces only the newest outcome when it is a failure, so a new device
    does not replay stale success toasts. A freshly loaded page writes an empty
    store so the next completion is not mistaken for a first visit.

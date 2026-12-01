@@ -90,7 +90,7 @@ function readRaw(area: "local" | "session", key: string): string | null {
   }
 }
 
-/** `savedAt` of a stored JSON value; 0 for legacy stores, -1 for corruption. */
+/** `savedAt` of a stored JSON value; 0 legacy, -1 absent, -2 corrupt. */
 function storedAt(raw: string | null): number {
   if (raw === null) return -1
   try {
@@ -361,8 +361,7 @@ function announceTerminalBatch(
   batch: ImportBatchRow,
   queryClient: QueryClient,
   ackStoreRef: { current: AckStore },
-  storageId: string | null,
-  replayed = false
+  storageId: string | null
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
@@ -375,7 +374,9 @@ function announceTerminalBatch(
     }
   }
   if (isAcknowledged(ackStoreRef.current, batch)) return
-  const age = replayed ? importOutcomeAge(batch.updatedAt) : ""
+  // An outcome older than a minute carries its age whether it came from the
+  // bootstrap or a poll that resumed after the tab was backgrounded.
+  const age = importOutcomeAge(batch.updatedAt)
   const ageSuffix = age ? ` · ${age}` : ""
   if (batch.status === "completed") {
     const missing = missingLabelCount(batch)
@@ -469,6 +470,9 @@ export function ActiveImportProvider({
         const id = typeof item === "string" ? item : item.id
         if (dismissedRef.current.has(id)) continue
         dismissedRef.current.add(id)
+        // The latest action wins: a dismissal after a queued re-show must not
+        // be undone by the discovery flush.
+        pendingShownRef.current.delete(id)
         changed = true
         if (typeof item === "string") {
           // Dismissed before its data arrived: a first run has no completion
@@ -596,13 +600,7 @@ export function ActiveImportProvider({
       const latest = allOutcomes.at(-1)
       for (const terminal of pending) {
         if (terminal.id === latest?.id && terminal.status === "failed") {
-          announceTerminalBatch(
-            terminal,
-            queryClient,
-            ackStoreRef,
-            storageId,
-            true
-          )
+          announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
         }
@@ -612,7 +610,7 @@ export function ActiveImportProvider({
     }
 
     for (const terminal of pending) {
-      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId, true)
+      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 

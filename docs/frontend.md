@@ -387,16 +387,18 @@ freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
 until the worker drains it or the pill is dismissed). On a browser that
 already has an acknowledgment store, every outcome it has not acknowledged is
 announced once, oldest first, with the normal completion/failure toast —
-including an older failure that predates a newer running import. Replayed
-toasts carry the outcome's relative age (e.g. `· vor 2 Std.`), so a stale
-outcome is not mistaken for a live one. A first visit in a fresh browser
-instead silently acknowledges the history and only surfaces the newest outcome
+including an older failure that predates a newer running import. Toasts for
+outcomes older than a minute carry the outcome's relative age (e.g.
+`· vor 2 Std.`), whether they came from the bootstrap or a poll that resumed
+later, so a stale outcome is not mistaken for a live one. A first visit in a
+fresh browser instead silently acknowledges the history and only surfaces the newest outcome
 when it is a failure, so opening the app on a new device does not replay a
 stack of stale "Import abgeschlossen" toasts or an old failure that a later
 success superseded.
 
 For a completed batch, the "ohne Kategorie" count is shared by the pill,
-active card, history row and completion toast and is computed as `labelsTotal − labelsDone`, i.e. failed
+active card, history row and completion toast and is computed as
+`labelsTotal − labelsDone`, i.e. failed
 **and** exhausted-pending rows; a batch with 7 done, 1 failed and 2
 exhausted-pending rows reads "3 ohne Kategorie" everywhere.
 
@@ -448,7 +450,8 @@ user dismisses it.
 
 **Accessibility/layering**: the pill is a labeled `region` with a visually
 hidden polite status that announces the filename + stage on discovery and on
-stage changes (never on the 1 Hz counters), both progress bars have accessible
+active-stage changes (never on the 1 Hz counters; terminal outcomes are
+toast-only so they are not announced twice), both progress bars have accessible
 names, and the dismiss control is labeled (an active batch's label includes
 "Import läuft weiter"). It sits at `z-30` — below dialogs/sheets and the
 full-screen mobile agent dock (`z-50`), above page content — so a restored

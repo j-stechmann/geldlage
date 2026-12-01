@@ -179,6 +179,85 @@ describe("import progress discovery", () => {
     )
   })
 
+  it("includes missing-category and age context in a replayed completion toast", async () => {
+    const success = vi.spyOn(toast, "success")
+    seedAcks(ACK_KEY_1)
+    const completed = batch({
+      status: "completed",
+      labelsDone: 7,
+      labelsFailed: 1,
+    })
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [completed] }),
+      },
+    ])
+
+    renderProvider()
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    const description = success.mock.calls[0]?.[1]?.description ?? ""
+    expect(description).toContain("3 ohne Kategorie")
+    expect(description).toContain("vor ")
+  })
+
+  it("does not announce a terminal outcome through the live region", async () => {
+    const success = vi.spyOn(toast, "success")
+    const active = batch({ id: "discovered", status: "labeling" })
+    const finished = batch({
+      id: "discovered",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/discovered", json: finished },
+    ])
+
+    renderProvider()
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    // The toast is the sole terminal announcement.
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""))
+  })
+
+  it("polls nothing for an unknown persisted status", async () => {
+    const queued = batch({ id: "unknown", status: "queued" })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("unknown") },
+        "start"
+      )
+    }
+
+    const { calls } = stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/unknown", json: queued },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    expect(await screen.findByText("queued")).toBeInTheDocument()
+    const unknownCalls = () =>
+      calls.filter((call) => call.url.includes("/api/imports/unknown")).length
+    expect(unknownCalls()).toBe(1)
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(unknownCalls()).toBe(1)
+  })
+
   it("uses the singular duplicate count in the completion toast", async () => {
     const success = vi.spyOn(toast, "success")
     seedAcks(ACK_KEY_1)
@@ -1090,6 +1169,8 @@ describe("import progress discovery", () => {
     release()
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0]?.[1]?.description).toContain("local.csv")
+    // A completion surfaced by a (possibly resumed) poll still gets its age.
+    expect(success.mock.calls[0]?.[1]?.description).toContain("vor ")
     expect(screen.queryByText("local.csv")).not.toBeInTheDocument()
   })
 
@@ -1181,6 +1262,65 @@ describe("import progress discovery", () => {
         localStorage.getItem(DISMISSED_KEY_1) ?? "null"
       ) as { entries: Array<{ id: string }> } | null
       expect(store?.entries.some((entry) => entry.id === local.id)).toBe(false)
+    })
+  })
+
+  it("lets a dismissal win over a queued show before discovery", async () => {
+    const local = batch({ id: "local" })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: local.id, completedAt: null }],
+      })
+    )
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Controls() {
+      const { startPolling, showBatch, clearActive } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => startPolling(local.id) },
+          "start"
+        ),
+        createElement("button", { onClick: () => showBatch(local.id) }, "show"),
+        createElement("button", { onClick: clearActive }, "dismiss")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery(), gate },
+      { url: `/api/imports/${local.id}`, json: local },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await screen.findByText("umsatz.csv")
+    fireEvent.click(screen.getByText("show"))
+    fireEvent.click(screen.getByText("dismiss"))
+    release()
+
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+      ) as { entries: Array<{ id: string }> } | null
+      // The last action was dismiss; discovery must not un-dismiss it.
+      expect(store?.entries.some((entry) => entry.id === local.id)).toBe(true)
     })
   })
 

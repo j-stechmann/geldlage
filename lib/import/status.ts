@@ -36,7 +36,7 @@ const ACTIVE_STATUS_SET = new Set<string>(ACTIVE_IMPORT_STATUSES)
 
 export function isTerminalImportStatus(
   status: string
-): status is "completed" | "failed" {
+): status is (typeof TERMINAL_IMPORT_STATUSES)[number] {
   return TERMINAL_STATUS_SET.has(status)
 }
 
