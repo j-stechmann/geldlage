@@ -7,6 +7,7 @@ import {
   missingCategorySummary,
   rowsLabel,
 } from "@/lib/import/format"
+import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
 import {
   ACTIVE_IMPORT_STATUSES,
   IMPORT_HISTORY_STATUS_LABELS,
@@ -158,9 +159,24 @@ describe("importErrorText", () => {
         "dedupe invariant violated: imported(1) + duplicates(2) !== total(4)",
         "Beim Import ist ein interner Fehler aufgetreten.",
       ],
+      [
+        "parse failed: unexpected token",
+        "Die CSV-Datei konnte nicht gelesen werden.",
+      ],
+      [
+        "could not resolve account DE02120300000000202051",
+        "Das Konto DE02120300000000202051 konnte nicht zugeordnet werden.",
+      ],
       ["no file provided (field name: 'file')", "Keine Datei ausgewählt."],
+      ["file too large (max 25 MB)", "Die Datei ist zu groß (max. 25 MB)."],
+      ["file is empty", "Die Datei ist leer."],
       ["failed to inspect file", "Die Datei konnte nicht geprüft werden."],
+      ["internal_error", "Beim Import ist ein interner Fehler aufgetreten."],
       ["import_in_progress", "Es läuft bereits ein Import."],
+      [
+        IMPORT_ERROR_SERVER_RESTART,
+        "Der Import wurde durch einen Serverneustart unterbrochen.",
+      ],
     ]
 
     for (const [message, expected] of cases) {
