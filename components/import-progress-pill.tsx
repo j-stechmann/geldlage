@@ -391,6 +391,14 @@ export function ImportProgressPill() {
   }
 
   const terminal = isTerminalImportStatus(batch.status)
+  const badgeLabel =
+    batchRecompleted && batch.status === "completed"
+      ? "Kategorisierung abgeschlossen"
+      : rerunLabeling
+        ? "Kategorien werden erneut ermittelt…"
+        : terminal || isPollableImportStatus(batch.status)
+          ? importStageLabel(batch.status)
+          : `Unbekannter Status (${batch.status})`
   const labelsProcessed = batch.labelsDone + batch.labelsFailed
   const rowsProcessed =
     batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated
@@ -440,6 +448,7 @@ export function ImportProgressPill() {
         <div className="flex min-w-0 shrink items-center gap-2">
           <Badge
             className="max-w-full min-w-0 shrink truncate"
+            title={badgeLabel}
             variant={
               batch.status === "failed"
                 ? "destructive"
@@ -448,13 +457,7 @@ export function ImportProgressPill() {
                   : "default"
             }
           >
-            {batchRecompleted && batch.status === "completed"
-              ? "Kategorisierung abgeschlossen"
-              : rerunLabeling
-                ? "Kategorien werden erneut ermittelt…"
-                : terminal || isPollableImportStatus(batch.status)
-                  ? importStageLabel(batch.status)
-                  : `Unbekannter Status (${batch.status})`}
+            {badgeLabel}
           </Badge>
           {dismissButton(dismissIsHint)}
         </div>

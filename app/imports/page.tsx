@@ -215,6 +215,14 @@ function ActiveImportCard() {
     batch.status === "parsing" || batch.status === "importing"
   const showLabelProgress =
     batch.status === "labeling" || batch.status === "importing"
+  const badgeLabel =
+    batchRecompleted && batch.status === "completed"
+      ? "Kategorisierung abgeschlossen"
+      : terminal || polling
+        ? // Compact badge: the card description carries the long stage
+          // sentence (and the original counts would crowd the title).
+          importHistoryStatusLabel(batch.status)
+        : `Unbekannter Status (${batch.status})`
 
   return (
     <Card>
@@ -228,6 +236,7 @@ function ActiveImportCard() {
           </CardTitle>
           <Badge
             className="max-w-full min-w-0 shrink truncate"
+            title={badgeLabel}
             variant={
               batch.status === "failed"
                 ? "destructive"
@@ -236,13 +245,7 @@ function ActiveImportCard() {
                   : "default"
             }
           >
-            {batchRecompleted && batch.status === "completed"
-              ? "Kategorisierung abgeschlossen"
-              : terminal || polling
-                ? // Compact badge: the card description carries the long stage
-                  // sentence (and the original counts would crowd the title).
-                  importHistoryStatusLabel(batch.status)
-                : `Unbekannter Status (${batch.status})`}
+            {badgeLabel}
           </Badge>
         </div>
         <CardDescription>
@@ -476,11 +479,11 @@ function HistoryTable() {
                                   return
                                 }
                                 // The row vanished before the pill mounted:
-                                // keep focus here rather than dropping it to
-                                // <body>.
+                                // keep focus on the stable history heading
+                                // rather than dropping it to <body>.
                                 document
-                                  .getElementById(`import-restore-${b.id}`)
-                                  ?.focus()
+                                  .getElementById("import-history-title")
+                                  ?.focus({ preventScroll: true })
                               })
                             }}
                           >
