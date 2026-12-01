@@ -79,10 +79,12 @@ problem is discovery, not progress transport.
      "Import läuft weiter"; only a terminal/unknown-status hint uses the close
      X. Hiding moves focus to the history restore control when present, else
      to the control that had keyboard focus before the pill, else to the main
-     landmark — never `<body>` or a jump back to the page top. Writes and
-     removals union both storage copies by batch id (keeping the higher
-     `completedAt` epoch) before rewriting both and trimming to the newest 50
-     epochs; reads treat a persisted epoch as covering the same or an older
+     landmark — never `<body>` or a jump back to the page top. Writes, removals
+     and reads union both storage copies by batch id (keeping the higher
+     `completedAt` epoch); reads never prefer one copy by `savedAt`, so an
+     entry that exists only in a quota-frozen copy is not dropped. Writes and
+     removals rewrite both and trim to the newest 50 epochs; reads treat a
+     persisted epoch as covering the same or an older
      snapshot, and only a higher live epoch as a new run, so a stale tab
      cannot resurrect a batch dismissed for a newer run (an explicit
      "Fortschritt anzeigen" still clears it). Each entry's `entryAt` makes the

@@ -59,17 +59,6 @@ function readRaw(area: "local" | "session", key: string): string | null {
   }
 }
 
-/** `savedAt` of a stored JSON value; 0 legacy, -1 absent, -2 corrupt. */
-function storedAt(raw: string | null): number {
-  if (raw === null) return -1
-  try {
-    const value = JSON.parse(raw) as { savedAt?: unknown } | null
-    return typeof value?.savedAt === "number" ? value.savedAt : 0
-  } catch {
-    return -2
-  }
-}
-
 function writeRaw(area: "local" | "session", key: string, value: string) {
   try {
     const storage = area === "local" ? localStorage : sessionStorage
@@ -241,29 +230,14 @@ function parseDismissedState(raw: string | null): DismissedState | null {
 }
 
 export function readDismissed(storageId: string): DismissedEntry[] | null {
-  // Prefer the newer valid copy so an explicit removal in that copy wins over
-  // a stale quota-frozen copy. If the newer copy is corrupt or an unknown
-  // version, fall back to the older valid one instead of shadowing it.
-  const key = dismissedStorageKey(storageId)
-  const localRaw = readRaw("local", key)
-  const sessionRaw = readRaw("session", key)
-  const local = parseDismissedState(localRaw)
-  const session = parseDismissedState(sessionRaw)
-  const useSession =
-    session !== null &&
-    (local === null || storedAt(sessionRaw) > storedAt(localRaw))
-  const state = useSession ? session : local
-  if (state === null) return null
-  // A tombstone from an explicit "Fortschritt anzeigen" wins over a stale
-  // entry another quota-frozen copy never removed — unless *that entry* was
-  // dismissed again after the removal (per-id entryAt, not the store-wide
-  // savedAt, which a later unrelated write also advances).
-  const removed = readRemoved(storageId)
-  return state.entries.filter(
-    (entry) =>
-      removed[entry.id] === undefined ||
-      (state.entryAt[entry.id] ?? 0) >= removed[entry.id]
-  )
+  // Union both valid copies, exactly like the write/remove paths. Preferring
+  // one copy by `savedAt` would drop an entry that exists only in the other
+  // (a quota-frozen write in one tab, an unrelated dismissal in another).
+  // Removals are expressed by the per-id tombstone/entryAt filter inside
+  // readDismissedCopies, not by an empty newer copy.
+  const copies = readDismissedCopies(storageId)
+  if (copies.length === 0) return null
+  return mergeDismissedCopies(copies)
 }
 
 /**

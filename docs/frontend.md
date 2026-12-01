@@ -443,13 +443,12 @@ batch, so another tab's acknowledgments are not overwritten. If
 the same data falls back to `sessionStorage`; both copies carry a `savedAt`.
 Acknowledgment reads merge both copies (newest marker per batch, keeping the
 25 newest by marker time), so a quota-blocked copy cannot hide a marker the
-other one has. Dismissal reads prefer the newer valid copy (so an explicit
-removal wins over a stale copy) and fall back to the older valid copy when the
-newer one is corrupt or an unknown version; writes and explicit removals union
-both copies by batch id (highest completion epoch) before rewriting both, so
-entries that exist only in the quota-frozen copy are not dropped, and the
-union is trimmed to the 50 newest completion epochs. A copy that cannot be
-written keeps the stale entry until it can be.
+other one has. Dismissal reads union both valid copies by batch id (highest
+completion epoch) exactly like writes and explicit removals, so an entry that
+exists only in the quota-frozen copy is not dropped and a corrupt or
+unknown-version copy is ignored; the per-id tombstone/`entryAt` filter
+suppresses removed entries. The union is trimmed to the 50 newest completion
+epochs. A copy that cannot be written keeps the stale entry until it can be.
 Keeping one marker per batch (rather than a single slot) means
 acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast. The stores are bounded: the newest 25 acknowledgments and

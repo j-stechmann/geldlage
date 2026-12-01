@@ -35,6 +35,7 @@ const STORAGE_ID_2 = "storage-2"
 const ACK_KEY_1 = `geldlage.import.acknowledged.${STORAGE_ID_1}`
 const ACK_KEY_2 = `geldlage.import.acknowledged.${STORAGE_ID_2}`
 const DISMISSED_KEY_1 = `geldlage.import.dismissed.${STORAGE_ID_1}`
+const REMOVED_KEY_1 = `geldlage.import.dismissed-removed.${STORAGE_ID_1}`
 
 function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
   const status = overrides.status ?? "labeling"
@@ -4638,7 +4639,7 @@ describe("import browser store", () => {
     ])
   })
 
-  it("lets a newer valid removal win over a stale older dismissal", () => {
+  it("lets a removal tombstone win over a stale older dismissal", () => {
     localStorage.setItem(
       DISMISSED_KEY_1,
       JSON.stringify({
@@ -4651,8 +4652,48 @@ describe("import browser store", () => {
       DISMISSED_KEY_1,
       JSON.stringify({ version: 1, savedAt: 2, entries: [] })
     )
+    sessionStorage.setItem(
+      REMOVED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 2, ids: { "batch-a": 2 } })
+    )
 
     expect(readDismissed(STORAGE_ID_1)).toEqual([])
+  })
+
+  it("merges dismissals from both storage copies instead of dropping one", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [
+          { id: "local-only", completedAt: null },
+          { id: "shared", completedAt: "2026-01-01T10:00:00.000Z" },
+        ],
+      })
+    )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 2,
+        entries: [
+          { id: "session-only", completedAt: null },
+          { id: "shared", completedAt: "2026-01-01T11:00:00.000Z" },
+        ],
+      })
+    )
+
+    const entries = readDismissed(STORAGE_ID_1)
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        { id: "local-only", completedAt: null },
+        { id: "session-only", completedAt: null },
+        { id: "shared", completedAt: "2026-01-01T11:00:00.000Z" },
+      ])
+    )
+    // The same id keeps the higher completion epoch, not whichever copy wins.
+    expect(entries?.filter((entry) => entry.id === "shared")).toHaveLength(1)
   })
 
   it("merges markers from both storage copies instead of dropping one", () => {
