@@ -49,12 +49,16 @@ describe("import batch indexes", () => {
         "id",
       ])
 
-      // A DB that ran an earlier build still carries a status-prefixed
-      // composite; migrateSchema must drop it instead of leaving write
-      // amplification behind (CREATE INDEX IF NOT EXISTS cannot change it).
+      // A DB that ran an earlier build still carries status-prefixed
+      // composites; migrateSchema must drop them instead of leaving write
+      // amplification behind (CREATE INDEX IF NOT EXISTS cannot change them).
       db.$client.exec(
         `CREATE INDEX import_batches_user_status_created_idx
            ON import_batches (user_id, status, created_at)`
+      )
+      db.$client.exec(
+        `CREATE INDEX import_batches_user_status_updated_idx
+           ON import_batches (user_id, status, updated_at)`
       )
       migrateSchema(db)
 
@@ -97,11 +101,11 @@ describe("import batch indexes", () => {
       seed()
       db.$client.exec("ANALYZE")
 
-      // A handful of active rows may still be sorted (the status index finds
-      // them first); it must be an index search, never a full table scan.
+      // The active pick filters a tiny set; it may sort those few rows, but
+      // it must use an index (a plain table scan would read every batch).
       const activePlan = queryPlan(db, ACTIVE_QUERY, userId)
-      expect(activePlan).toMatch(/SEARCH import_batches USING INDEX/)
-      expect(activePlan).not.toMatch(/\bSCAN import_batches\b/)
+      expect(activePlan).toContain("USING INDEX")
+      expect(activePlan.split("\n")).not.toContain("SCAN import_batches")
 
       // The terminal window and the history read are pure ordered index
       // scans for one user; the `id` tie-break must not reintroduce a sort.

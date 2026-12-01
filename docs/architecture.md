@@ -182,8 +182,9 @@ These hold everywhere in the codebase and are the backbone of the test suite:
 - `import_batches` carries a `status` index for startup recovery plus
   `(user_id, created_at, id)` / `(user_id, updated_at, id)` for the ordered
   user-scoped reads — the page-load bootstrap and the 5 s history — so the
-  newest-first tie-break is sort-free
-  (`tests/import-indexes.test.ts` asserts the plans).
+  terminal/history tie-break is sort-free (the active pick filters a tiny set
+  and may sort those few rows; `tests/import-indexes.test.ts` asserts the
+  plans).
 - `GET /api/transactions` caps `pageSize` at 100; imports history is limited
   to the latest 50 batches.
 - Import progress counters are computed live per read

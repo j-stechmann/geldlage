@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 import type { Db } from "@/lib/db"
 import { accounts, importBatches, transactions } from "@/lib/db/schema"
 import { GET as getCurrentImport } from "@/app/api/imports/current/route"
+import { GET as getHistory } from "@/app/api/imports/history/route"
 import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
 import {
   authedRequest,
@@ -42,7 +43,8 @@ function seedBatch(
   id: string,
   status: string,
   createdAt: string,
-  updatedAt: string = createdAt
+  updatedAt: string = createdAt,
+  completedAt: string | null = null
 ) {
   db.insert(importBatches)
     .values({
@@ -52,6 +54,7 @@ function seedBatch(
       status,
       createdAt,
       updatedAt,
+      completedAt,
     })
     .run()
   return id
@@ -106,7 +109,14 @@ describe("GET /api/imports/current", () => {
   })
 
   it("returns the newest active batch with live counters and the recent terminal outcomes", async () => {
-    seedBatch(userA, "old-labeling", "labeling", "2026-02-01T10:00:00.000Z")
+    seedBatch(
+      userA,
+      "old-labeling",
+      "labeling",
+      "2026-02-01T10:00:00.000Z",
+      "2026-02-01T12:00:00.000Z",
+      "2026-02-01T09:00:00.000Z"
+    )
     seedBatchTransactions(userA, "old-labeling", [
       "labeled",
       "failed",
@@ -122,10 +132,13 @@ describe("GET /api/imports/current", () => {
 
     expect(body.storageId).toBe(storageIdA)
     expect(body.active.id).toBe("old-labeling")
+    expect(body.active.userId).toBe(userA)
+    expect(body.active.completedAt).toBe("2026-02-01T09:00:00.000Z")
     expect(body.active.labelsTotal).toBe(3)
     expect(body.active.labelsDone).toBe(1)
     expect(body.active.labelsFailed).toBe(1)
     expect(body.recentOutcomes[0].id).toBe("new-failed")
+    expect(body.recentOutcomes[0].completedAt).toBeNull()
     expect(body.recentOutcomes[0].labelsTotal).toBe(2)
     expect(body.recentOutcomes[0].labelsDone).toBe(1)
     expect(body.recentOutcomes[0].labelsFailed).toBe(1)
@@ -369,5 +382,52 @@ describe("GET /api/imports/current", () => {
     expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
       "a-completed",
     ])
+  })
+
+  it("scopes the browser namespace by issuer and subject", () => {
+    expect(
+      importStorageNamespace({ iss: TEST_ISSUER, sub: TEST_SUBJECT })
+    ).toBe(storageIdA)
+    expect(
+      importStorageNamespace({
+        iss: "https://other.example.com",
+        sub: TEST_SUBJECT,
+      })
+    ).not.toBe(storageIdA)
+    expect(
+      importStorageNamespace({ iss: TEST_ISSUER, sub: "other-subject" })
+    ).not.toBe(storageIdA)
+    expect(storageIdA).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it("decorates the history payload with live counters and the full row", async () => {
+    seedBatch(
+      userA,
+      "history-batch",
+      "completed",
+      "2026-02-01T10:00:00.000Z",
+      "2026-02-01T11:00:00.000Z",
+      "2026-02-01T11:00:00.000Z"
+    )
+    seedBatchTransactions(userA, "history-batch", [
+      "labeled",
+      "failed",
+      "pending",
+    ])
+
+    const res = await getHistory(
+      await authedRequest("http://test/api/imports/history", userA)
+    )
+    const body = await res.json()
+
+    expect(body.batches).toHaveLength(1)
+    expect(body.batches[0]).toMatchObject({
+      id: "history-batch",
+      userId: userA,
+      completedAt: "2026-02-01T11:00:00.000Z",
+      labelsTotal: 3,
+      labelsDone: 1,
+      labelsFailed: 1,
+    })
   })
 })

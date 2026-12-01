@@ -79,10 +79,10 @@ export const importBatches = sqliteTable(
   },
   (t) => [
     index("import_batches_status_idx").on(t.status),
-    // Ordered reads are user-scoped: the bootstrap's newest-active query and
-    // the history table both order by created_at, the terminal window orders
-    // by updated_at. Status is filtered on top so the composite index keeps
-    // the ordering (a status prefix would force a temp B-tree for IN lists).
+    // Ordered reads are user-scoped: the terminal window and the history
+    // table order by updated_at/created_at and are sort-free. The active pick
+    // filters a tiny set, so the planner may use the status index and sort
+    // those few rows instead; the id column covers the newest-first tie-break.
     index("import_batches_user_created_id_idx").on(t.userId, t.createdAt, t.id),
     index("import_batches_user_updated_id_idx").on(t.userId, t.updatedAt, t.id),
   ]

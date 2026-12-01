@@ -35,8 +35,9 @@ problem is discovery, not progress transport.
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and announces its next completion
      again. Writes are read-merge-write, keeping the newer marker when two
-     tabs advanced the same batch. `localStorage`, with a `sessionStorage`
-     fallback when storage is unavailable.
+     tabs advanced the same batch. Written to `localStorage` and mirrored to
+     `sessionStorage`; both copies carry `savedAt` and reads prefer the newer
+     one, covering private mode and a quota-blocked localStorage write.
    - `geldlage.import.dismissed.<storageId>` — `{version: 1, entries}`.
      An **active** dismissal stores the batch's `completedAt` epoch; the pill
      stays hidden across reloads and stage transitions while that epoch is

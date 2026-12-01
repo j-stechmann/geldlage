@@ -403,9 +403,10 @@ configured OIDC issuer, so changing `OIDC_ISSUER_URL` intentionally starts a
 fresh browser namespace (acks/dismissals reset once). Writes are best-effort
 read-merge-write
 and keep the newer marker when two tabs advanced the same batch, so another
-tab's acknowledgments are not overwritten. If `localStorage` is unavailable,
-the same data falls back to `sessionStorage`, which at least survives reloads
-in that tab. Keeping one marker per batch (rather than a single slot) means
+tab's acknowledgments are not overwritten. If `localStorage` is unavailable
+(or a quota-blocked write leaves a stale copy), the same data falls back to
+`sessionStorage`; both copies carry a `savedAt` and reads prefer the newer
+one, which at least survives reloads in that tab. Keeping one marker per batch (rather than a single slot) means
 acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast.
 

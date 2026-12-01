@@ -65,33 +65,48 @@ function ackStorageKey(storageId: string): string {
 }
 
 /**
- * `localStorage` is shared across tabs and survives reloads; when it is
- * unavailable (private mode / blocked), fall back to per-tab
- * `sessionStorage` so a reload in the same tab does not replay the same
- * outcome.
+ * `localStorage` is shared across tabs and survives reloads; `sessionStorage`
+ * is the per-tab fallback when localStorage is unavailable (private mode /
+ * quota). Both copies carry a `savedAt` so a failed localStorage write does
+ * not hide the newer session copy behind a stale-but-readable localStorage
+ * value.
  */
-function readStorage(key: string): string | null {
+function readRaw(area: "local" | "session", key: string): string | null {
   try {
-    const value = localStorage.getItem(key)
-    if (value !== null) return value
-  } catch {
-    // Fall through to sessionStorage.
-  }
-  try {
-    return sessionStorage.getItem(key)
+    const storage = area === "local" ? localStorage : sessionStorage
+    return storage.getItem(key)
   } catch {
     return null
   }
 }
 
+/** `savedAt` of a stored JSON value; 0 for legacy stores, -1 for corruption. */
+function storedAt(raw: string | null): number {
+  if (raw === null) return -1
+  try {
+    const value = JSON.parse(raw) as { savedAt?: unknown } | null
+    return typeof value?.savedAt === "number" ? value.savedAt : 0
+  } catch {
+    return -2
+  }
+}
+
+function readStorage(key: string): string | null {
+  const local = readRaw("local", key)
+  const session = readRaw("session", key)
+  // Prefer the explicitly newer copy; equal/absent timestamps keep the shared
+  // localStorage value (cross-tab writes).
+  if (session !== null && storedAt(session) > storedAt(local)) return session
+  return local ?? session
+}
+
 function writeStorage(key: string, value: string) {
+  // Write both: the shared copy for other tabs, the per-tab copy so a quota
+  // failure on one does not lose the newest acknowledgments/dismissals.
   try {
     localStorage.setItem(key, value)
-    return
   } catch {
-    // Keep the last good localStorage copy: a quota failure must not erase
-    // earlier acknowledgments/dismissals (the newest write is best-effort and
-    // may replay once; deleting the whole store would replay all of them).
+    // Best-effort; sessionStorage below still carries this write.
   }
   try {
     sessionStorage.setItem(key, value)
@@ -184,8 +199,14 @@ function writeDismissed(storageId: string, newlyDismissed: DismissedEntry[]) {
     merged.set(entry.id, entry)
   }
   for (const entry of newlyDismissed) {
-    // Re-insert so trim keeps the most recently dismissed ids; existing
-    // entries for other batches keep their own completion epoch.
+    const existing = merged.get(entry.id)
+    // A stale tab must not replace a newer completion epoch with an older one
+    // (or with an un-completed `null`): the higher epoch is the newer run.
+    if (existing && (existing.completedAt ?? "") > (entry.completedAt ?? "")) {
+      continue
+    }
+    // Re-insert so trim keeps the most recently dismissed ids; entries for
+    // other batches keep their own completion epoch.
     merged.delete(entry.id)
     merged.set(entry.id, entry)
   }
@@ -193,7 +214,10 @@ function writeDismissed(storageId: string, newlyDismissed: DismissedEntry[]) {
     version: DISMISSED_STORE_VERSION,
     entries: [...merged.values()].slice(-MAX_TRACKED_DISMISSALS),
   }
-  writeStorage(dismissedStorageKey(storageId), JSON.stringify(store))
+  writeStorage(
+    dismissedStorageKey(storageId),
+    JSON.stringify({ ...store, savedAt: Date.now() })
+  )
 }
 
 function markerFor(batch: ImportBatchRow): string {
@@ -267,15 +291,18 @@ function parseAckStore(raw: string | null): AckStore | null {
     if (value.version !== undefined && value.version !== ACK_STORE_VERSION) {
       return null
     }
-    const batches: Record<string, string> = {}
+    // A parseable object without the store's map is corrupt, not initialized:
+    // treating `{}` as a store would bypass the first-visit suppression.
     if (
-      value.batches &&
-      typeof value.batches === "object" &&
-      !Array.isArray(value.batches)
+      !value.batches ||
+      typeof value.batches !== "object" ||
+      Array.isArray(value.batches)
     ) {
-      for (const [id, marker] of Object.entries(value.batches)) {
-        if (typeof marker === "string") batches[id] = marker
-      }
+      return null
+    }
+    const batches: Record<string, string> = {}
+    for (const [id, marker] of Object.entries(value.batches)) {
+      if (typeof marker === "string") batches[id] = marker
     }
     // Unknown fields are ignored; the presence of a parsed store is enough.
     return { version: ACK_STORE_VERSION, batches }
@@ -298,7 +325,10 @@ function writeAckStore(storageId: string, store: AckStore) {
   const merged = trimBatches(
     (stored ? mergeAckStores(stored, store) : store).batches
   )
-  writeStorage(ackStorageKey(storageId), JSON.stringify(merged))
+  writeStorage(
+    ackStorageKey(storageId),
+    JSON.stringify({ ...merged, savedAt: Date.now() })
+  )
 }
 
 function announceTerminalBatch(
@@ -509,18 +539,21 @@ export function ActiveImportProvider({
     // so the newest toast ends up on top. This deliberately does not depend on
     // the newest batch: a failure that landed while a newer import was
     // running must still be surfaced.
-    const pending = [...currentImport.recentOutcomes]
-      .filter((terminal) => !isAcknowledged(store, terminal))
-      .sort(
-        (a, b) =>
-          a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
-      )
+    const allOutcomes = [...currentImport.recentOutcomes].sort(
+      (a, b) =>
+        a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
+    )
+    const pending = allOutcomes.filter(
+      (terminal) => !isAcknowledged(store, terminal)
+    )
 
     if (firstVisit) {
       // A fresh browser must not replay history as if it just happened. Only
       // the newest outcome overall can still be news; surface it when it is a
       // failure (it may need user action), and silently acknowledge the rest.
-      const latest = pending.at(-1)
+      // "Overall" matters: a completion acknowledged in-memory before
+      // discovery resolved still supersedes an older failure.
+      const latest = allOutcomes.at(-1)
       for (const terminal of pending) {
         if (terminal.id === latest?.id && terminal.status === "failed") {
           announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)

@@ -117,9 +117,11 @@ non-user-scoped active statuses) plus
 `import_batches_user_updated_id_idx` on `(user_id, updated_at, id)` for the
 ordered user-scoped reads: the page-load bootstrap
 (`GET /api/imports/current`: newest active batch, recent terminal outcomes) and
-the 5 s import history. The id column makes the newest-first tie-break
-sort-free; a `status` prefix would force a temp B-tree because the statuses
-are matched with `IN (…)`.
+the 5 s import history. The terminal window and history are sort-free; the
+active pick filters a tiny set, so it may sort those few rows after the status
+index. The id column makes the newest-first tie-break deterministic; a
+`status` prefix would force a temp B-tree because the statuses are matched
+with `IN (…)`.
 
 ### `categories`
 
