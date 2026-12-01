@@ -595,6 +595,57 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(document.activeElement).toBe(document.body))
   })
 
+  it("returns focus when a cross-tab dismissal unmounts the pill", async () => {
+    const active = batch()
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        "div",
+        null,
+        createElement("button", { id: "page-control" }, "page"),
+        createElement(
+          ActiveImportProvider,
+          null,
+          createElement(ImportProgressPill)
+        )
+      )
+    )
+
+    const dismiss = await screen.findByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    const page = screen.getByText("page")
+    dismiss.focus()
+    fireEvent.focusIn(dismiss, { relatedTarget: page })
+    // Another tab dismissed the same run; the next render hides the pill
+    // without going through this tab's dismiss button.
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
+    act(() => {
+      queryClient.setQueryData(["import", active.id], {
+        ...active,
+        labelsDone: active.labelsDone + 1,
+      })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: /Import-Fortschritt ausblenden/,
+        })
+      ).not.toBeInTheDocument()
+    )
+    await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
+  })
+
   it("does not steal focus back after a deliberate blur to the page", async () => {
     const active = batch({ status: "importing" })
     stubFetch([

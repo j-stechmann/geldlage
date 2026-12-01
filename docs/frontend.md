@@ -509,7 +509,9 @@ from a control or page area the user deliberately moved to. The loading pill
 keeps focus on its replacement dismiss control when the row arrives only if
 the user had not deliberately blurred; a successful history retry focuses the
 stable "Import-Verlauf" heading only when the retry button still owned focus
-(or its unmount lost focus).
+(or its unmount lost focus). The same handoff runs when a cross-tab dismissal
+or a vanished row unmounts the pill while it owns focus: the history restore
+control is preferred, then the pre-pill control, then `<main>`.
 The pill sits
 at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
 (`z-50`), above page content. On desktop it centers over the page column, not

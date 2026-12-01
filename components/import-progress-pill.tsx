@@ -43,6 +43,14 @@ export function ImportProgressPill() {
   const focusedNodeRef = useRef<HTMLElement | null>(null)
   /** The hydration effect's own focus() must not erase the pre-pill target. */
   const restoringFocusRef = useRef(false)
+  /** The pill's own dismiss handles focus itself; unmount cleanup must not race it. */
+  const dismissingRef = useRef(false)
+  /** Last batch id while the pill was visible, for a cross-tab/404 unmount. */
+  const lastBatchIdRef = useRef<string | null>(null)
+  const currentBatchId = batch?.id ?? activeBatchId
+  useEffect(() => {
+    if (currentBatchId !== null) lastBatchIdRef.current = currentBatchId
+  }, [currentBatchId])
   const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
     hadPillFocusRef.current = true
     focusedNodeRef.current = event.target as HTMLElement
@@ -80,29 +88,67 @@ export function ImportProgressPill() {
     []
   )
 
+  // A cross-tab dismissal or a vanished row can unmount the pill without
+  // going through its dismiss button; hand focus to the restore control,
+  // the pre-pill control, or <main> instead of stranding it on <body>.
+  const restoreFocusAfterUnmount = useCallback(() => {
+    if (!hadPillFocusRef.current) return
+    const restore = () => {
+      const id = lastBatchIdRef.current
+      const control = id
+        ? document.getElementById(`import-restore-${id}`)
+        : null
+      if (control) {
+        control.focus()
+        return
+      }
+      const previous = returnFocusRef.current
+      if (previous?.isConnected) {
+        previous.focus({ preventScroll: true })
+        return
+      }
+      document
+        .querySelector<HTMLElement>("main")
+        ?.focus({ preventScroll: true })
+    }
+    if (typeof requestAnimationFrame === "undefined") {
+      restore()
+      return
+    }
+    requestAnimationFrame(restore)
+  }, [])
+
   // Publish the live height for the toast offset and the main bottom padding.
   // React 19 ref cleanup runs when the node unmounts (status switch, dismiss).
-  const setPillNode = useCallback((node: HTMLDivElement | null) => {
-    pillNodeRef.current = node
-    if (!node) return
-    const root = document.documentElement
-    const update = () => {
-      root.style.setProperty(
-        "--import-pill-height",
-        `${Math.ceil(node.getBoundingClientRect().height)}px`
-      )
-    }
-    update()
-    if (typeof ResizeObserver === "undefined") {
-      return () => root.style.removeProperty("--import-pill-height")
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(node)
-    return () => {
-      observer.disconnect()
-      root.style.removeProperty("--import-pill-height")
-    }
-  }, [])
+  const setPillNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      pillNodeRef.current = node
+      if (!node) return
+      dismissingRef.current = false
+      const root = document.documentElement
+      const update = () => {
+        root.style.setProperty(
+          "--import-pill-height",
+          `${Math.ceil(node.getBoundingClientRect().height)}px`
+        )
+      }
+      update()
+      if (typeof ResizeObserver === "undefined") {
+        return () => {
+          root.style.removeProperty("--import-pill-height")
+          if (!dismissingRef.current) restoreFocusAfterUnmount()
+        }
+      }
+      const observer = new ResizeObserver(update)
+      observer.observe(node)
+      return () => {
+        observer.disconnect()
+        root.style.removeProperty("--import-pill-height")
+        if (!dismissingRef.current) restoreFocusAfterUnmount()
+      }
+    },
+    [restoreFocusAfterUnmount]
+  )
 
   // If focus was inside the pill when its subtree was replaced (the loading
   // button becomes the normal dismiss button, or a status branch swaps it),
@@ -166,6 +212,7 @@ export function ImportProgressPill() {
           : "Der Import wird im Hintergrund weiter verarbeitet.",
       })
     }
+    dismissingRef.current = true
     clearActive()
     if (typeof requestAnimationFrame === "undefined") return
     requestAnimationFrame(() => {
