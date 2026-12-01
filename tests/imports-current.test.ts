@@ -159,6 +159,26 @@ describe("GET /api/imports/current", () => {
     ])
   })
 
+  it("restores an active batch older than the terminal outcome window", async () => {
+    // The feature deliberately has no age cutoff for active batches: a stuck
+    // labeling run from weeks ago must still restore the pill.
+    seedBatch(
+      userA,
+      "stuck-labeling",
+      "labeling",
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-01T00:00:00.000Z"
+    )
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.active.id).toBe("stuck-labeling")
+    expect(body.recentOutcomes).toEqual([])
+  })
+
   it("picks the newest active batch by creation time", async () => {
     seedBatch(userA, "older-labeling", "labeling", "2026-02-01T10:00:00.000Z")
     seedBatch(userA, "newer-parsing", "parsing", "2026-02-01T11:00:00.000Z")

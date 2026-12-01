@@ -116,9 +116,10 @@ with expected counts recorded in its manifest.
 | `agent-sse-events.test.tsx`           | Client SSE dispatcher (jsdom): all eight event types (incl. the bare `round` boundary), routing by event name (payload containing "event: done" not misrouted), malformed-frame skip, CRLF reframe tolerance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `agent-panel-ui.test.tsx`             | `AgentChat` (jsdom, stubbed fetch): stored message rendering, the streaming lifecycle (optimistic user bubble + per-round segments with chips on the calling round → persisted rows after done), invited join panel, member-management dialog (roster badges, retract an invite with candidate re-appearance and in-flight button disable, concurrent removal toasts "Bereits entfernt.", removal failure keeps the row), empty state, markdown rendering (bold/list/heading at bubble size/fence with `hljs` classes, inert raw HTML, neutralized `javascript:` URL, language-less fence as bare block code incl. a non-JSON tool payload, no `img` DOM, no `node` attribute leak, inert escaped raw HTML (inline split-tag text, root-level paragraph-wrapped block line), user-bubble inline code), whitespace-only streamed frame keeps the plain-text cursor visible, HTML-only streamed frame keeps the markdown cursor anchor on the wrapped paragraph |
 
-The import restore file additionally covers a transient refetch error keeping
-the last good local row, a corrupt dismissal store being treated as empty, and
-the file-specific accessible name of the history restore control.
+The import tests additionally assert that an active batch older than the 24 h
+outcome window is still restored; the restore file covers a transient refetch
+error keeping the last good local row, a corrupt dismissal store being treated
+as empty, and the file-specific accessible name of the history restore control.
 
 ### DOM tests (jsdom)
 
