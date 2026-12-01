@@ -55,15 +55,15 @@ export function ImportProgressPill() {
   }
   const forgetFocus = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget as Node | null
-    // A null relatedTarget is also what an unmounting focused subtree reports;
-    // keep the flag so the replacement control can inherit focus below. A real
-    // move to another control clears it, so a later poll never steals focus.
-    if (next && !event.currentTarget.contains(next)) {
-      if (focusedNodeRef.current?.isConnected) {
-        hadPillFocusRef.current = false
-        focusedNodeRef.current = null
-      }
-    }
+    // While the previously focused node is still connected, a blur is a real
+    // user move (even to <body>, which reports relatedTarget null) and must
+    // clear the pending handoff. When the node is already gone (subtree swap),
+    // keep the flag so the replacement control inherits focus.
+    const focused = focusedNodeRef.current
+    if (focused?.isConnected !== true) return
+    if (next && event.currentTarget.contains(next)) return
+    hadPillFocusRef.current = false
+    focusedNodeRef.current = null
   }
   const batchId = batch?.id
   const batchStatus = batch?.status

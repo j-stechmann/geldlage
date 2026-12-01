@@ -279,13 +279,21 @@ function HistoryTable() {
     }
   )
 
+  const retryPendingRef = React.useRef(false)
+  const retryBlurredRef = React.useRef(false)
+
   const retryHistory = async (button: HTMLButtonElement) => {
+    retryPendingRef.current = true
+    retryBlurredRef.current = false
     const result = await refetch()
+    retryPendingRef.current = false
     if (result.isError) return
+    const movedDuringRequest = retryBlurredRef.current
     requestAnimationFrame(() => {
       // Only take over when the retry button was focused (or its unmount
       // dropped focus to <body>); a user who moved elsewhere while the
       // request was in flight keeps their focus.
+      if (movedDuringRequest) return
       const active = document.activeElement
       const lostFocus =
         active === button ||
@@ -308,6 +316,9 @@ function HistoryTable() {
         variant="outline"
         size="sm"
         onClick={(event) => void retryHistory(event.currentTarget)}
+        onBlur={() => {
+          if (retryPendingRef.current) retryBlurredRef.current = true
+        }}
       >
         Erneut versuchen
       </Button>

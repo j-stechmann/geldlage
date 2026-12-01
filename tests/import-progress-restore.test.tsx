@@ -547,6 +547,50 @@ describe("import progress discovery", () => {
     )
   })
 
+  it("does not restore focus to a hydrated loading pill after a deliberate blur", async () => {
+    const active = batch({ id: "local" })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/local", json: active, gate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    const loading = await screen.findByRole("button", {
+      name: /Import-Fortschritt ausblenden/,
+    })
+    loading.focus()
+    act(() => loading.blur())
+    expect(document.activeElement).toBe(document.body)
+    release()
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(document.body))
+  })
+
   it("does not steal focus back after a deliberate blur to the page", async () => {
     const active = batch({ status: "importing" })
     stubFetch([
@@ -769,6 +813,38 @@ describe("import progress discovery", () => {
     expect(
       calls.filter((call) => call.url.includes("/api/imports/history"))
     ).toHaveLength(2)
+  })
+
+  it("does not steal focus back when the user leaves the history retry", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", status: 500, json: {}, once: true },
+      { url: "/api/imports/history", json: { batches: [] }, gate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    const retry = await screen.findByRole("button", {
+      name: "Erneut versuchen",
+    })
+    retry.focus()
+    fireEvent.click(retry)
+    act(() => retry.blur())
+    expect(document.activeElement).toBe(document.body)
+    release()
+    expect(await screen.findByText("Noch keine Imports.")).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(document.body))
   })
 
   it("shows a retryable banner over cached history when a refetch fails", async () => {
