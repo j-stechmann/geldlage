@@ -39,6 +39,8 @@ import type {
 interface ActiveImportContextValue {
   activeBatchId: string | null
   batch: ImportBatchRow | null
+  /** The visible completed row is a label/rule re-run, not a fresh import. */
+  batchRecompleted: boolean
   startPolling: (batchId: string) => void
   /**
    * Show a known active row. Pass the row when it is already available (the
@@ -55,6 +57,7 @@ const MAX_OBSERVED_BATCHES = 25
 const ActiveImportContext = React.createContext<ActiveImportContextValue>({
   activeBatchId: null,
   batch: null,
+  batchRecompleted: false,
   startPolling: () => {},
   showBatch: () => {},
   clearActive: () => {},
@@ -83,7 +86,8 @@ function announceTerminalBatch(
   newestOutcomeRef: {
     current: Pick<ImportBatchRow, "id" | "updatedAt"> | null
   },
-  storageId: string | null
+  storageId: string | null,
+  recompleted = false
 ) {
   // Re-read the persisted store first: another tab may have announced this
   // transition since this tab last looked. Discovery and the live poll can
@@ -128,13 +132,21 @@ function announceTerminalBatch(
     // same toast must not be green when the missing summary says rows still
     // need a category.
     const notify = missingSummary ? toast.warning : toast.success
-    notify("Import abgeschlossen", {
-      description: `${batch.rowsImported} neu, ${duplicateLabel(
-        batch.rowsDuplicate
-      )}${
-        batch.rowsUpdated > 0 ? `, ${batch.rowsUpdated} aktualisiert` : ""
-      } (${batch.fileName})${missingSuffix}${ageSuffix}`,
-    })
+    if (recompleted) {
+      // Label deletion / rule apply re-runs the labeler; no rows were
+      // imported, so the original import counts would be misleading.
+      notify("Kategorisierung abgeschlossen", {
+        description: `${batch.fileName} · Kategorien erneut ermittelt${missingSuffix}${ageSuffix}`,
+      })
+    } else {
+      notify("Import abgeschlossen", {
+        description: `${batch.rowsImported} neu, ${duplicateLabel(
+          batch.rowsDuplicate
+        )}${
+          batch.rowsUpdated > 0 ? `, ${batch.rowsUpdated} aktualisiert` : ""
+        } (${batch.fileName})${missingSuffix}${ageSuffix}`,
+      })
+    }
   }
   if (batch.status === "failed") {
     toast.error("Import fehlgeschlagen", {
@@ -227,6 +239,11 @@ export function ActiveImportProvider({
     "id" | "updatedAt"
   > | null>(null)
   const storageIdRef = React.useRef<string | null>(null)
+  /** Previous completion epoch per observed batch, to spot a re-run. */
+  const prevCompletedAtRef = React.useRef<Map<string, string | null>>(new Map())
+  const [recompletedBatchIds, setRecompletedBatchIds] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set())
 
   const dismissBatches = React.useCallback(
     (items: Array<ImportBatchRow | string | null>) => {
@@ -452,22 +469,13 @@ export function ActiveImportProvider({
     })
     return map
   }, [observedIds, observedQueries])
-  // A locally started batch whose query settled to 404 (vanished row) must
-  // not shadow the discovered batch with an empty pill. A *refetch* error is
-  // different: React Query keeps the last good row, so a transient blip must
-  // not blank the live pill; only a first fetch that never produced data
-  // (data undefined while errored) is unavailable.
-  const manualQuery =
-    manualBatchId === null ? undefined : queryById.get(manualBatchId)
-  const manualUnavailable =
-    manualQuery !== undefined &&
-    (manualQuery.data === null ||
-      (manualQuery.isError && manualQuery.data === undefined))
   // A dismissal is per identity, not per tab: another tab's persisted entry
   // hides a locally started batch too. Prefer the live row's epoch over the
   // bootstrap snapshot so a dismissal for an older run does not hide a newer
   // one (and a newer dismissal is not missed while this tab still holds the
   // stale snapshot).
+  const manualQuery =
+    manualBatchId === null ? undefined : queryById.get(manualBatchId)
   const manualBatch =
     manualBatchId === null ? null : (batchById.get(manualBatchId) ?? null)
   const manualDismissed =
@@ -476,8 +484,6 @@ export function ActiveImportProvider({
     (dismissedBatchIds.has(manualBatchId) ||
       (manualBatch !== null &&
         isDismissedByEntry(persistedDismissals, manualBatch)))
-  const visibleManualId =
-    manualDismissed || manualUnavailable ? null : manualBatchId
 
   const liveDiscovered =
     discoveredActiveId === null
@@ -496,6 +502,20 @@ export function ActiveImportProvider({
       isDismissedByEntry(persistedDismissals, liveDiscovered))
   const visibleDiscoveredId =
     discoveredDismissed || discoveredUnavailable ? null : discoveredActiveId
+
+  // A locally started batch whose query settled to 404 (vanished row) must
+  // not shadow the discovered batch with an empty pill. A first-fetch error
+  // only falls back to a *visible* discovered batch; without one, keep the
+  // loading pill (and its 1 Hz retry) instead of silently dropping a locally
+  // started import. A background refetch error keeps the last good row.
+  const manualUnavailable =
+    manualQuery !== undefined &&
+    (manualQuery.data === null ||
+      (manualQuery.isError &&
+        manualQuery.data === undefined &&
+        visibleDiscoveredId !== null))
+  const visibleManualId =
+    manualDismissed || manualUnavailable ? null : manualBatchId
 
   const activeBatchId = visibleManualId ?? visibleDiscoveredId
   const batch =
@@ -518,13 +538,28 @@ export function ActiveImportProvider({
       if (!observed) continue
       const marker = `${observed.status}:${observed.updatedAt}`
       const previous = prevMarkers.current[observed.id]
+      const previousCompletedAt = prevCompletedAtRef.current.get(observed.id)
+      const recompleted =
+        previousCompletedAt !== undefined &&
+        previousCompletedAt !== null &&
+        observed.completedAt !== null &&
+        observed.completedAt !== previousCompletedAt
       if (previous !== marker && isTerminalImportStatus(observed.status)) {
+        if (recompleted) {
+          setRecompletedBatchIds((prev) => {
+            if (prev.has(observed.id)) return prev
+            const next = new Set(prev)
+            next.add(observed.id)
+            return next
+          })
+        }
         announceTerminalBatch(
           observed,
           queryClient,
           ackStoreRef,
           newestOutcomeRef,
-          storageIdRef.current
+          storageIdRef.current,
+          recompleted
         )
         // A local batch currently owns the pill, so the discovered batch's
         // terminal card must not pop back after the local pill is dismissed.
@@ -540,12 +575,16 @@ export function ActiveImportProvider({
         }
       }
       prevMarkers.current[observed.id] = marker
+      prevCompletedAtRef.current.set(observed.id, observed.completedAt)
     }
     // Drop markers for ids no longer observed so the map cannot grow for the
     // lifetime of the tab.
     const observedSet = new Set(observedIds)
     for (const id of Object.keys(prevMarkers.current)) {
-      if (!observedSet.has(id)) delete prevMarkers.current[id]
+      if (!observedSet.has(id)) {
+        delete prevMarkers.current[id]
+        prevCompletedAtRef.current.delete(id)
+      }
     }
   }, [
     batchById,
@@ -695,15 +734,24 @@ export function ActiveImportProvider({
     visibleManualId,
   ])
 
+  const batchRecompleted = batch !== null && recompletedBatchIds.has(batch.id)
   const value = React.useMemo(
     () => ({
       activeBatchId,
       batch: batch ?? null,
+      batchRecompleted,
       startPolling,
       showBatch,
       clearActive,
     }),
-    [activeBatchId, batch, startPolling, showBatch, clearActive]
+    [
+      activeBatchId,
+      batch,
+      batchRecompleted,
+      startPolling,
+      showBatch,
+      clearActive,
+    ]
   )
 
   return (

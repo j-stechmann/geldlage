@@ -11,7 +11,11 @@ import {
 } from "@/lib/db/schema"
 import { claimLabelRows, isWorkerTicking, tick } from "@/lib/labeller/worker"
 import { computeLabelCounters } from "@/lib/import/counters"
-import { applyLabelResults, markRowsFailed } from "@/lib/labeller/service"
+import {
+  applyLabelResults,
+  completeDrainedBatches,
+  markRowsFailed,
+} from "@/lib/labeller/service"
 import { resetFailedLabels } from "@/lib/import/pipeline"
 import { getConfig, resetConfigCache } from "@/lib/config"
 import { resetWorkerConfigFailureForTest } from "@/lib/labeller/worker"
@@ -584,6 +588,28 @@ describe("tick", () => {
     await tick()
 
     expect(getBatch(batchId)!.status).toBe("completed")
+  })
+
+  it("strictly advances the completion epoch on a same-ms re-completion", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"))
+    try {
+      const batchId = seedBatch("labeling")
+      db.update(importBatches)
+        .set({ completedAt: "2026-01-01T12:00:00.000Z" })
+        .where(eq(importBatches.id, batchId))
+        .run()
+
+      expect(completeDrainedBatches(5)).toBe(1)
+      const completed = getBatch(batchId)!
+      expect(completed.status).toBe("completed")
+      expect(Date.parse(completed.completedAt!)).toBe(
+        Date.parse("2026-01-01T12:00:00.001Z")
+      )
+      expect(completed.completedAt).toBe(completed.updatedAt)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("contains a sync DB error instead of rejecting", async () => {

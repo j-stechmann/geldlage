@@ -54,7 +54,7 @@ function createDb() {
   return drizzle(sqlite, { schema })
 }
 
-type DbHolder = { __geldlageDb?: Db }
+type DbHolder = { __geldlageDb?: Db; __geldlageMigrated?: boolean }
 
 const globalRef = globalThis as unknown as {
   __geldlageDbHolder?: DbHolder
@@ -81,8 +81,15 @@ export function getDb(): Db {
   // an older module (before search_fold existed) would otherwise never gain
   // the function. One-time per connection via the WeakSet in search.ts.
   registerSqlFunctions(holder.__geldlageDb.$client)
-  // cheap idempotent re-check so a hot-reloaded schema heals the file DB
-  migrateSchema(holder.__geldlageDb)
+  // Dev hot reload can change the schema under a surviving connection, so
+  // re-check there. Production only needs the once-per-process migration;
+  // repeating it on every API call (auth now opens the DB per request) would
+  // re-scan users for the legacy-issuer migration and re-read sqlite_master
+  // at 1 Hz.
+  if (process.env.NODE_ENV !== "production" || !holder.__geldlageMigrated) {
+    migrateSchema(holder.__geldlageDb)
+    holder.__geldlageMigrated = true
+  }
   return holder.__geldlageDb
 }
 
@@ -577,11 +584,27 @@ function ensureActiveImportIndex(db: Db) {
   const row = db.all<{ sql: string }>(
     `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${name}'`
   )[0]
-  const expected = schema.ACTIVE_IMPORT_STATUS_SQL.replace(/\s+/g, "")
-  const stored = row?.sql
-    .match(/WHERE\s+status\s+IN\s*\(([^)]*)\)/i)?.[1]
-    ?.replace(/\s+/g, "")
-  if (row && stored === expected) return
+  const columns = row
+    ? db
+        .all<{ name: string }>(`PRAGMA index_info(${name})`)
+        .map((column) => column.name)
+    : []
+  const columnsMatch =
+    columns.length === 3 &&
+    columns[0] === "user_id" &&
+    columns[1] === "created_at" &&
+    columns[2] === "id"
+  // Normalize quoting/spacing so an equivalent predicate written by another
+  // tool (e.g. `"status" IN (...)`) does not trigger DDL on every request.
+  const normalizedSql = row?.sql
+    .replace(/[`"[\]]/g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase()
+  const expected = schema.ACTIVE_IMPORT_STATUS_SQL.replace(/["`]/g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase()
+  const stored = normalizedSql?.match(/where\(?statusin\(([^)]*)\)\)?/)?.[1]
+  if (row && columnsMatch && stored === expected) return
   db.run(`DROP INDEX IF EXISTS ${name}`)
   db.run(
     `CREATE INDEX IF NOT EXISTS ${name} ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`

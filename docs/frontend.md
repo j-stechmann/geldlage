@@ -382,7 +382,7 @@ account filter blanks the overlay until the differently scoped read lands.
 `/api/imports/current` for the session user's newest active batch and up to ten
 completed/failed outcomes finalized (`updatedAt`) in the last 24 hours (older
 outcomes stay in the import history, which returns the latest 50 rows plus
-every active batch). Only the newest active batch
+up to 50 active batches). Only the newest active batch
 is restored when several coexist (a new upload may run while an older
 `labeling` batch drains); the older run's outcome still lands on a later full
 load while it is inside the window, and its history row's "Fortschritt
@@ -443,13 +443,13 @@ batch, so another tab's acknowledgments are not overwritten. If
 the same data falls back to `sessionStorage`; both copies carry a `savedAt`.
 Acknowledgment reads merge both copies (newest marker per batch, keeping the
 25 newest by marker time), so a quota-blocked copy cannot hide a marker the
-other one has. Dismissal reads also union both valid copies by batch id
-(highest completion epoch), falling back to the valid older copy when the
-newer one is corrupt or an unknown version; writes and explicit removals use
-the same union before rewriting both, so entries that exist only in the
-quota-frozen copy are not dropped, and the union is trimmed to the 50 newest
-completion epochs. A copy that cannot be written keeps the stale entry until
-it can be.
+other one has. Dismissal reads prefer the newer valid copy (so an explicit
+removal wins over a stale copy) and fall back to the older valid copy when the
+newer one is corrupt or an unknown version; writes and explicit removals union
+both copies by batch id (highest completion epoch) before rewriting both, so
+entries that exist only in the quota-frozen copy are not dropped, and the
+union is trimmed to the 50 newest completion epochs. A copy that cannot be
+written keeps the stale entry until it can be.
 Keeping one marker per batch (rather than a single slot) means
 acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast. The stores are bounded: the newest 25 acknowledgments and
@@ -462,9 +462,11 @@ anzeigen" clears the entry for both tabs when both copies are writable.
 Deleting a label or applying a label rule re-points owning completed batches
 to `labeling`; the labels page invalidates the `["import"]`/`["imports"]`
 queries, so an already-observed terminal pill that had stopped polling resumes
-in the current tab and the next completion announces as a new run instead of
-only after a reload. A terminal batch the tab never mounted has no per-batch
-query to resume; its history row's "Fortschritt anzeigen" control restores it.
+in the current tab and the next completion announces as a re-categorization
+("Kategorisierung abgeschlossen" without the original import counts) instead
+of only after a reload. A terminal batch the tab never mounted has no
+per-batch query to resume; its history row's "Fortschritt anzeigen" control
+restores it.
 
 Dismissing the pill hides only that batch, not a different discovered import
 that is still running. The active control is a minimize (minus) button, not a

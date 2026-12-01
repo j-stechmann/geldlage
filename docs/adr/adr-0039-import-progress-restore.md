@@ -22,7 +22,7 @@ problem is discovery, not progress transport.
    deterministic `id` tie-break. Only the newest active batch is returned;
    an older active run (several can coexist) is reachable through the import
    history's **"Fortschritt anzeigen"** control — the history endpoint returns
-   the latest 50 rows **plus** every active batch, so a stuck run older than
+   the latest 50 rows **plus** up to 50 active batches, so a stuck run older than
    those 50 is not lost. Every row is decorated with
    live label counters from **one** grouped read; the endpoint runs on every
    full page load because the provider is mounted in the root layout. It
@@ -41,7 +41,7 @@ problem is discovery, not progress transport.
      batch (not a single slot) so acknowledging an older outcome cannot replay
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and announces its next completion
-     again. Writes are read-merge-write, keeping the newer marker when two
+     again as a re-categorization without the original import counts. Writes are read-merge-write, keeping the newer marker when two
      tabs advanced the same batch; reads treat a marker at the same or a newer
      timestamp as already acknowledging an older snapshot. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to

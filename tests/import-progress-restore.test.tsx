@@ -1645,6 +1645,45 @@ describe("import progress discovery", () => {
     ).toBeInTheDocument()
   })
 
+  it("keeps a locally started pill when the first status fetch fails", async () => {
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("broken") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/broken", status: 500, json: {} },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(storedAcks()).toMatchObject({ version: 1, batches: {} })
+    )
+    fireEvent.click(screen.getByText("start"))
+    // No discovered fallback exists: the user just started this import, so
+    // keep the loading pill (and its retry loop) instead of vanishing.
+    expect(
+      await screen.findByText("Import-Fortschritt wird geladen…")
+    ).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(
+      screen.getByText("Import-Fortschritt wird geladen…")
+    ).toBeInTheDocument()
+  })
+
   it("keeps the local pill when a refetch fails after data arrived", async () => {
     const discovered = batch({ id: "discovered", fileName: "other.csv" })
     const local = batch({ id: "local", fileName: "local.csv" })
@@ -2130,8 +2169,14 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(2), {
       timeout: 3000,
     })
+    expect(success.mock.calls[1]?.[0]).toBe("Kategorisierung abgeschlossen")
     expect(success.mock.calls[1]?.[1]?.description).toContain("umsatz.csv")
+    expect(success.mock.calls[1]?.[1]?.description).not.toContain("10 neu")
     expect(storedAcks()?.batches["batch-1"]).toBe(marker(completedAgain))
+    expect(
+      screen.getByText("Kategorisierung abgeschlossen")
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/10 neu/)).not.toBeInTheDocument()
   })
 
   it("announces a re-completion when polling skips the labeling snapshot", async () => {
@@ -4448,6 +4493,23 @@ describe("import browser store", () => {
     ])
   })
 
+  it("lets a newer valid removal win over a stale older dismissal", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [{ id: "batch-a", completedAt: null }],
+      })
+    )
+    sessionStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 2, entries: [] })
+    )
+
+    expect(readDismissed(STORAGE_ID_1)).toEqual([])
+  })
+
   it("merges markers from both storage copies instead of dropping one", () => {
     const fromLocal = batch({ id: "local-only", status: "completed" })
     const fromSession = batch({
@@ -4626,6 +4688,24 @@ describe("import browser store", () => {
     expect(entries).toHaveLength(50)
     expect(entries.map((entry) => entry.id)).toContain("first-run")
     expect(entries.map((entry) => entry.id)).toContain("later")
+  })
+
+  it("keeps real completion epochs when many loading dismissals exist", () => {
+    for (let i = 0; i < 50; i++) {
+      writeDismissed(STORAGE_ID_1, [{ id: `loading-${i}`, completedAt: null }])
+    }
+    writeDismissed(STORAGE_ID_1, [
+      { id: "run-1", completedAt: "2026-01-01T10:00:00.000Z" },
+    ])
+    writeDismissed(STORAGE_ID_1, [
+      { id: "run-2", completedAt: "2026-01-01T11:00:00.000Z" },
+    ])
+
+    const entries = readDismissed(STORAGE_ID_1) ?? []
+    expect(entries).toHaveLength(50)
+    expect(entries.map((entry) => entry.id)).toEqual(
+      expect.arrayContaining(["run-1", "run-2"])
+    )
   })
 
   it("does not evict an unrelated dismissal when re-dismissing an existing id", () => {

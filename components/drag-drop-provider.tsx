@@ -3,6 +3,8 @@
 import * as React from "react"
 import { toast } from "sonner"
 import { useActiveImport } from "@/components/active-import-provider"
+import { usePanelState } from "@/components/agent/panel-state"
+import { useIsMobileViewport } from "@/hooks/use-is-mobile-viewport"
 import { apiFetch } from "@/lib/api-fetch"
 import { importErrorText } from "@/lib/import/format"
 
@@ -27,6 +29,9 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
   const [isUploading, setIsUploading] = React.useState(false)
   const dragCounter = React.useRef(0)
   const { startPolling } = useActiveImport()
+  const { open: dockOpen } = usePanelState()
+  const mobile = useIsMobileViewport()
+  const indicatorObscured = mobile && dockOpen
 
   const uploadFile = React.useCallback(
     async (file: File) => {
@@ -144,7 +149,7 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      {isUploading && (
+      {isUploading && !indicatorObscured && (
         <div
           className="fixed bottom-4 z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
           style={{

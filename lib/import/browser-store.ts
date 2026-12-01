@@ -59,6 +59,17 @@ function readRaw(area: "local" | "session", key: string): string | null {
   }
 }
 
+/** `savedAt` of a stored JSON value; 0 legacy, -1 absent, -2 corrupt. */
+function storedAt(raw: string | null): number {
+  if (raw === null) return -1
+  try {
+    const value = JSON.parse(raw) as { savedAt?: unknown } | null
+    return typeof value?.savedAt === "number" ? value.savedAt : 0
+  } catch {
+    return -2
+  }
+}
+
 function writeRaw(area: "local" | "session", key: string, value: string) {
   try {
     const storage = area === "local" ? localStorage : sessionStorage
@@ -148,11 +159,17 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
 }
 
 export function readDismissed(storageId: string): DismissedEntry[] | null {
-  // Merge both copies instead of picking whichever has the newer `savedAt`:
-  // a newer copy can be corrupt/unknown-version and would otherwise shadow a
-  // valid older entry. The union keeps the higher epoch per batch id.
-  const copies = readDismissedCopies(storageId)
-  return copies.length === 0 ? null : mergeDismissedCopies(copies)
+  // Prefer the newer valid copy so an explicit removal in that copy wins over
+  // a stale quota-frozen copy. If the newer copy is corrupt or an unknown
+  // version, fall back to the older valid one instead of shadowing it.
+  const key = dismissedStorageKey(storageId)
+  const localRaw = readRaw("local", key)
+  const sessionRaw = readRaw("session", key)
+  const local = parseDismissed(localRaw)
+  const session = parseDismissed(sessionRaw)
+  if (local === null) return session
+  if (session === null) return local
+  return storedAt(sessionRaw) > storedAt(localRaw) ? session : local
 }
 
 /**
@@ -190,23 +207,32 @@ function mergeDismissedCopies(copies: DismissedEntry[][]): DismissedEntry[] {
  * equal/null epochs keep insertion order. Used by both writes and removals so
  * a union can never grow past the documented 50-entry bound.
  */
-function trimDismissedEntries(entries: DismissedEntry[]): DismissedEntry[] {
-  // Always sort: a caller that reserves room for newly dismissed ids needs
-  // the newest existing epochs at the end even when the store is below cap.
-  return entries
-    .map((entry, index) => ({
-      entry,
-      index,
-      // A null epoch is a first run that has never completed; it is active
-      // (and must keep hiding the pill), so never sort it behind completed
-      // epochs. Equal/null entries keep insertion order.
-      time: entry.completedAt ?? "\uffff",
-    }))
-    .sort((a, b) =>
-      a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
-    )
-    .slice(-MAX_TRACKED_DISMISSALS)
-    .map(({ entry }) => entry)
+function trimDismissedEntries(
+  entries: DismissedEntry[],
+  limit = MAX_TRACKED_DISMISSALS
+): DismissedEntry[] {
+  // Real completion epochs have priority over never-completed (`null`)
+  // loading dismissals, so a pile of first-run dismissals cannot evict a run
+  // that completed at a real epoch. Keep one null slot when any exist (an
+  // active first run still needs to stay hidden) and fill the rest by epoch.
+  const nulls: DismissedEntry[] = []
+  const completed: Array<{
+    entry: DismissedEntry
+    index: number
+    time: string
+  }> = []
+  entries.forEach((entry, index) => {
+    if (entry.completedAt === null) nulls.push(entry)
+    else completed.push({ entry, index, time: entry.completedAt })
+  })
+  completed.sort((a, b) =>
+    a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
+  )
+  const reservedNull = nulls.length > 0 ? 1 : 0
+  const keepCompleted = completed.slice(-Math.max(0, limit - reservedNull))
+  const keepNullCount = Math.min(nulls.length, limit - keepCompleted.length)
+  const keptNulls = nulls.slice(-keepNullCount)
+  return [...keptNulls, ...keepCompleted.map(({ entry }) => entry)]
 }
 
 export function isDismissedByEntry(
@@ -253,11 +279,7 @@ export function writeDismissed(
     (entry) => !newIds.has(entry.id)
   )
   const keepOld = Math.max(0, MAX_TRACKED_DISMISSALS - newEntries.length)
-  const sortedOld = trimDismissedEntries(oldEntries)
-  const keptOld =
-    keepOld === 0
-      ? []
-      : sortedOld.slice(Math.max(0, sortedOld.length - keepOld))
+  const keptOld = keepOld === 0 ? [] : trimDismissedEntries(oldEntries, keepOld)
   const entries = [...keptOld, ...trimDismissedEntries(newEntries)]
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,

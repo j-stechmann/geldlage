@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, type FocusEvent } from "react"
+import { useMinuteTick } from "@/hooks/use-minute-tick"
 import { Minus, X } from "lucide-react"
 import { toast } from "sonner"
 import { Progress } from "@/components/ui/progress"
@@ -32,7 +33,8 @@ import {
  * wrapped/zoomed pill neither covers the composer nor hides the last row.
  */
 export function ImportProgressPill() {
-  const { batch, activeBatchId, clearActive } = useActiveImport()
+  const { batch, batchRecompleted, activeBatchId, clearActive } =
+    useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
   const pillNodeRef = useRef<HTMLDivElement | null>(null)
   /** Control that had focus before the keyboard user entered the pill. */
@@ -264,6 +266,8 @@ export function ImportProgressPill() {
     </Button>
   )
 
+  useMinuteTick(batch !== null && isTerminalImportStatus(batch.status))
+
   if (!batch) {
     // An active id without a row yet (first fetch after a local start or a
     // history restore) still gets a visible, dismissible placeholder instead
@@ -341,7 +345,9 @@ export function ImportProgressPill() {
                   : "default"
             }
           >
-            {importStageLabel(batch.status)}
+            {batchRecompleted && batch.status === "completed"
+              ? "Kategorisierung abgeschlossen"
+              : importStageLabel(batch.status)}
           </Badge>
           {dismissButton(dismissIsHint)}
         </div>
@@ -386,10 +392,17 @@ export function ImportProgressPill() {
         </div>
       ) : batch.status === "completed" ? (
         <p className="text-xs break-words text-muted-foreground">
-          {batch.rowsImported} neu · {duplicateLabel(batch.rowsDuplicate)}
-          {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
+          {batchRecompleted
+            ? "Kategorien erneut ermittelt"
+            : `${batch.rowsImported} neu · ${duplicateLabel(
+                batch.rowsDuplicate
+              )}${
+                batch.rowsUpdated > 0
+                  ? ` · ${batch.rowsUpdated} aktualisiert`
+                  : ""
+              }`}
           {missingSummary
-            ? ` · ${missingSummary} (erneut versuchen auf der Imports-Seite)`
+            ? ` · ${missingSummary} (offene Kategorien erneut versuchen)`
             : ""}
           {ageSuffix}
         </p>

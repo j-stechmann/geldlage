@@ -1,7 +1,7 @@
 "use client"
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { useEffect, useMemo, useState, type CSSProperties } from "react"
+import { useMemo, useState, type CSSProperties } from "react"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DragDropProvider } from "@/components/drag-drop-provider"
 import {
@@ -12,21 +12,7 @@ import { ImportProgressPill } from "@/components/import-progress-pill"
 import { usePanelState } from "@/components/agent/panel-state"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-
-/** Below the agent dock's md breakpoint (components/agent/agent-dock.tsx). */
-function useIsMobileViewport() {
-  // false on the server and during hydration; the effect applies the real
-  // value right after mount, avoiding a hydration mismatch on the toaster.
-  const [mobile, setMobile] = useState(false)
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)")
-    const apply = () => setMobile(mq.matches)
-    apply()
-    mq.addEventListener("change", apply)
-    return () => mq.removeEventListener("change", apply)
-  }, [])
-  return mobile
-}
+import { useIsMobileViewport } from "@/hooks/use-is-mobile-viewport"
 
 /** Pill + completion toasts, kept clear of the chat dock. */
 function AppOverlays() {

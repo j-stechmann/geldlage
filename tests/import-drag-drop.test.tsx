@@ -6,11 +6,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ActiveImportProvider } from "@/components/active-import-provider"
 import { DragDropProvider } from "@/components/drag-drop-provider"
 import ImportsPage from "@/app/imports/page"
-import { stubFetch, stubLocalStorage, stubSessionStorage } from "./helpers-dom"
+import {
+  stubFetch,
+  stubLocalStorage,
+  stubMatchMedia,
+  stubSessionStorage,
+} from "./helpers-dom"
 
 beforeEach(() => {
   stubLocalStorage()
   stubSessionStorage()
+  stubMatchMedia()
 })
 
 afterEach(() => {

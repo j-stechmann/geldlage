@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
+import { monotonicCompletedAtSql } from "@/lib/import/epoch"
 import { getDb, type Db, type DbTx } from "@/lib/db"
 import { categories, importBatches, transactions } from "@/lib/db/schema"
 import type { LabelResult } from "@/lib/llm/client"
@@ -190,12 +191,13 @@ export function isValidLabelName(name: string): boolean {
  */
 export function completeDrainedBatches(maxAttempts: number): number {
   const db = getDb()
+  const now = new Date().toISOString()
   const done = db
     .update(importBatches)
     .set({
       status: "completed",
-      completedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      completedAt: monotonicCompletedAtSql(now),
+      updatedAt: monotonicCompletedAtSql(now),
     })
     .where(
       sql`

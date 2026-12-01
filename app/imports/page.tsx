@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
+import { useMinuteTick } from "@/hooks/use-minute-tick"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
 import {
@@ -182,7 +183,8 @@ function RetryLabelingButton() {
 }
 
 function ActiveImportCard() {
-  const { batch, activeBatchId } = useActiveImport()
+  const { batch, batchRecompleted, activeBatchId } = useActiveImport()
+  useMinuteTick(batch !== null && isTerminalImportStatus(batch.status))
   if (!batch || !activeBatchId) return null
 
   const terminal = isTerminalImportStatus(batch.status)
@@ -220,13 +222,25 @@ function ActiveImportCard() {
                   : "default"
             }
           >
-            {importHistoryStatusLabel(batch.status)}
+            {batchRecompleted && batch.status === "completed"
+              ? "Kategorisierung abgeschlossen"
+              : importHistoryStatusLabel(batch.status)}
           </Badge>
         </div>
         <CardDescription>
-          {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
-          {duplicateLabel(batch.rowsDuplicate)}
-          {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
+          {batchRecompleted && batch.status === "completed" ? (
+            <>Kategorien erneut ermittelt</>
+          ) : batch.status === "parsing" && batch.rowsTotal === 0 ? (
+            <>CSV wird gelesen…</>
+          ) : (
+            <>
+              {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
+              {duplicateLabel(batch.rowsDuplicate)}
+              {batch.rowsUpdated > 0
+                ? ` · ${batch.rowsUpdated} aktualisiert`
+                : ""}
+            </>
+          )}
           {terminal && missingSummary ? ` · ${missingSummary}` : ""}
           {ageSuffix}
         </CardDescription>

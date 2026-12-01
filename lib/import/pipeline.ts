@@ -26,6 +26,7 @@ import {
 import { hasLabelableRows, pruneOrphanCategories } from "@/lib/labeller/service"
 import { notifyImportCommitted } from "@/lib/prediction/triggers"
 import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
+import { monotonicCompletedAtSql } from "@/lib/import/epoch"
 import { STUCK_IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 export interface StartImportResult {
@@ -223,11 +224,12 @@ async function runImportJob(
         .where(eq(importBatches.id, batchId))
         .run()
     } else {
+      const completedNow = new Date().toISOString()
       db.update(importBatches)
         .set({
           status: "completed",
-          completedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          completedAt: monotonicCompletedAtSql(completedNow),
+          updatedAt: monotonicCompletedAtSql(completedNow),
         })
         .where(eq(importBatches.id, batchId))
         .run()

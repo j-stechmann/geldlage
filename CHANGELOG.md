@@ -22,10 +22,12 @@
   moves focus when shown or hidden. Retrying exhausted labels re-points owning
   completed or failed batches (clearing a stale failure) so an already-observed
   pill resumes instead of showing a stale terminal count; the history endpoint
-  returns the latest 50 rows plus every active batch so an older stuck run
+  returns the latest 50 rows plus up to 50 active batches so an older stuck run
   stays restorable. A completion with rows still missing a category uses a
-  warning toast instead of green success, and an unknown-status hint is
-  session-only like a terminal card. Persisted/upload errors render in German:
+  warning toast instead of green success, an unknown-status hint is
+  session-only like a terminal card, and a label/rule re-run announces
+  "Kategorisierung abgeschlossen" without repeating the original import
+  counts. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic
   sentence (the raw detail stays in the server log). The `/imports` dropzone
   shares the global CSV-extension guard. See
