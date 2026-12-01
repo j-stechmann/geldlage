@@ -431,13 +431,15 @@ persisted per identity (`geldlage.import.dismissed.<storageId>`,
 epoch. Stage transitions do not change that epoch, so a dismissal survives
 reloads while the same run (including the re-point that follows a completion)
 continues; when the run completes again the epoch advances, so a later
-re-pointed run shows. If the user dismissed the re-pointed run itself, it
+re-pointed run shows after a reload (the in-memory hide still applies in the
+current tab). If the user dismissed the re-pointed run itself, it
 stays hidden until that run completes again; a cross-tab write keeps the higher
 `completedAt` epoch, so a stale tab cannot resurrect a run another tab
 dismissed. Dismissals of terminal cards are
 session-only: a terminal batch is never restored as an active card, and a
-later re-point must show the new run. The in-memory dismissal hides the batch
-for the rest of the tab session either way. Dismissing does **not** stop
+terminal dismissal is not persisted, so a later re-point is visible after a
+reload. Within the current tab the in-memory dismissal still hides the batch,
+including a re-point, as it does for any dismissal. Dismissing does **not** stop
 observation — the discovered poll continues underneath (while the tab is
 visible) so the eventual completion/failure toast still fires; for a batch
 stuck in `labeling` that means one 1 Hz request until the worker drains it or

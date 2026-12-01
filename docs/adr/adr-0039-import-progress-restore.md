@@ -44,11 +44,13 @@ problem is discovery, not progress transport.
      unchanged. `completedAt` is the last completion epoch: a re-point keeps
      it until the next completion, so dismissing a re-pointed run covers that
      run, and a run that completes again gets a new epoch (a later re-point
-     shows). This avoids comparing a client wall clock with a server
+     shows after a reload; the in-memory hide still applies for the rest of
+     the session). This avoids comparing a client wall clock with a server
      timestamp. **Terminal** card dismissals are session-only: a terminal
-     batch is never restored as an active card, and a re-point must show the
-     new run. In-memory dismissals hide the batch for the rest of the tab
-     session in all cases. The imports history row for an active batch that is not already visible
+     batch is never restored as an active card, and a terminal dismissal is not
+     persisted, so a later re-point is visible after a reload. Within the
+     current tab session the in-memory dismissal still hides the batch,
+     including a re-point, as it does for any dismissal. The imports history row for an active batch that is not already visible
      offers a **"Fortschritt anzeigen"** control that removes the persisted entry (and
      the in-memory dismissal) and re-opens the pill; the X's tooltip states
      that the import keeps running. Cross-tab writes keep the higher
