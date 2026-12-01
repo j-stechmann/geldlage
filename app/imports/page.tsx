@@ -27,6 +27,7 @@ import {
 import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
+  isPollableImportStatus,
   isTerminalImportStatus,
 } from "@/lib/import/status"
 import type { ImportHistoryResponse } from "@/lib/contracts/imports"
@@ -176,6 +177,7 @@ function ActiveImportCard() {
   if (!batch || !activeBatchId) return null
 
   const terminal = isTerminalImportStatus(batch.status)
+  const polling = isPollableImportStatus(batch.status)
   const labelProgress = importProgressPercent(
     batch.labelsDone + batch.labelsFailed,
     batch.labelsTotal,
@@ -216,7 +218,7 @@ function ActiveImportCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {!terminal && (
+        {!terminal && polling && (
           <>
             {batch.rowsTotal > 0 && (
               <div>

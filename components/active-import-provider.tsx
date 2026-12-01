@@ -60,7 +60,11 @@ function compareOutcomes(
   a: Pick<ImportBatchRow, "id" | "updatedAt">,
   b: Pick<ImportBatchRow, "id" | "updatedAt">
 ): number {
-  return a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
+  // Plain string comparison, not localeCompare: the server's ISO text order
+  // is bytewise and the marker/epoch comparisons use the same rule.
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? -1 : 1
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1
+  return 0
 }
 
 function announceTerminalBatch(
