@@ -216,7 +216,7 @@ function ActiveImportCard() {
                   /{batch.rowsTotal}
                 </span>
               </div>
-              <Progress value={rowProgress} />
+              <Progress value={rowProgress} aria-label="Speichern" />
             </div>
             <div>
               <div className="mb-1 flex justify-between text-xs text-muted-foreground">
@@ -225,7 +225,7 @@ function ActiveImportCard() {
                   {batch.labelsDone}/{batch.labelsTotal}
                 </span>
               </div>
-              <Progress value={labelProgress} />
+              <Progress value={labelProgress} aria-label="Kategorisierung" />
             </div>
           </>
         )}

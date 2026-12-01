@@ -70,7 +70,7 @@ export function ImportProgressPill() {
                   / {batch.rowsTotal}
                 </span>
               </div>
-              <Progress value={rowProgress} />
+              <Progress value={rowProgress} aria-label="Zeilen" />
             </div>
           ) : null}
           {batch.status === "labeling" || batch.status === "importing" ? (
@@ -84,7 +84,7 @@ export function ImportProgressPill() {
                     : ""}
                 </span>
               </div>
-              <Progress value={labelProgress} />
+              <Progress value={labelProgress} aria-label="Kategorisierung" />
             </div>
           ) : null}
         </div>

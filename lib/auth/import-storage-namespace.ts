@@ -16,5 +16,5 @@ export function importStorageNamespace(
   return createHash("sha256")
     .update(`${session.iss}\n${session.sub}`)
     .digest("hex")
-    .slice(0, 16)
+    .slice(0, 32)
 }

@@ -137,6 +137,9 @@ describe("import progress discovery", () => {
     expect(
       screen.getByRole("button", { name: "Import-Fortschritt ausblenden" })
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole("progressbar", { name: "Kategorisierung" })
+    ).toBeInTheDocument()
   })
 
   it("uses the singular duplicate count in the completion toast", async () => {
@@ -1506,7 +1509,8 @@ describe("import progress discovery", () => {
     fireEvent.click(screen.getByText("start"))
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
 
-    // The ack was recorded while discovery was still pending (userId unknown).
+    // The ack was recorded while discovery was still pending (storageId
+    // unknown).
     release()
     await waitFor(() =>
       expect(storedAcks()?.batches[failed.id]).toBe(marker(failed))
