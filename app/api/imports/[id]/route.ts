@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db"
 import { importBatches } from "@/lib/db/schema"
 import { withLabelCounters } from "@/lib/import/counters"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
-import type { ImportBatchState } from "@/lib/contracts/imports"
+import type { ImportBatchRow } from "@/lib/contracts/imports"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -25,6 +25,6 @@ export async function GET(
   if (!batch) {
     return NextResponse.json({ error: "not_found" }, { status: 404 })
   }
-  const payload: ImportBatchState = withLabelCounters(batch)
+  const payload: ImportBatchRow = withLabelCounters(batch)
   return NextResponse.json(payload)
 }

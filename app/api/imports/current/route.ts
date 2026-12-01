@@ -17,7 +17,12 @@ import {
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-/** Ignore stale terminal outcomes; they belong in the history, not a toast. */
+/**
+ * Ignore stale terminal outcomes; they belong in the history, not a toast.
+ * 24 h covers an import that ran overnight / while the page was closed,
+ * without replaying last week's completions after a long absence. The
+ * comparison is inclusive (`updatedAt >= now - 24 h`).
+ */
 const RECENT_TERMINAL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 /**

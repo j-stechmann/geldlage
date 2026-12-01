@@ -40,8 +40,10 @@ problem is discovery, not progress transport.
    - `geldlage.import.dismissed.<storageId>` — `{version: 1, entries}`.
      An **active** dismissal stores the batch's `completedAt` epoch; the pill
      stays hidden across reloads and stage transitions while that epoch is
-     unchanged, and a completion-then-re-point (new `completedAt`) shows the
-     new run. This avoids comparing a client wall clock with a server
+     unchanged. `completedAt` is the last completion epoch: a re-point keeps
+     it until the next completion, so dismissing a re-pointed run covers that
+     run, and a run that completes again gets a new epoch (a later re-point
+     shows). This avoids comparing a client wall clock with a server
      timestamp. **Terminal** card dismissals are session-only: a terminal
      batch is never restored as an active card, and a re-point must show the
      new run. In-memory dismissals hide the batch for the rest of the tab
@@ -72,8 +74,8 @@ problem is discovery, not progress transport.
 - **Single ack slot** — an older batch acknowledged later would clobber a
   newer marker and replay its toast.
 - **Dismissal time vs. server `updatedAt`** — mixes clocks and conflates a
-  stage transition with a new run; the `completedAt` epoch is the run
-  identity that label re-pointing already changes.
+  stage transition with a new run; the `completedAt` epoch is the completion
+  identity, which advances only when the batch actually finishes again.
 - **Age cutoff for active batches** — would hide exactly the stuck `labeling`
   batch this feature exists to restore. The cost is bounded to one 1 Hz
   request per visible tab while the batch is active.
@@ -82,10 +84,11 @@ problem is discovery, not progress transport.
 
 - Positive: progress and missed outcomes survive reloads/new tabs; a stuck
   labeling batch is visible; no server-side per-user UI state; the bootstrap
-  adds one grouped counter query and one bounded ordered read per page load.
+  adds one grouped counter query plus two bounded ordered reads per page load.
 - Negative: acknowledgments/dismissals are per browser, not synced across
-  devices; storage unavailability degrades to per-tab dedupe; a stuck batch
-  keeps polling at 1 Hz while a tab is visible until it drains or the tab
-  closes; only the newest active batch is shown when several coexist (an
-  older labeling run's in-session completion is announced on the next full
-  load if still inside the outcome window).
+  devices; storage unavailability degrades to per-tab dedupe; changing
+  `OIDC_ISSUER_URL` starts a fresh namespace (acks/dismissals reset once);
+  a stuck batch keeps polling at 1 Hz while a tab is visible until it drains
+  or the tab closes; only the newest active batch is shown when several
+  coexist (an older labeling run's in-session completion is announced on the
+  next full load if still inside the outcome window).

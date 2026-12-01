@@ -62,13 +62,13 @@ describe("import batch indexes", () => {
       expect(names).toContain("import_batches_user_created_id_idx")
       expect(names).toContain("import_batches_user_updated_id_idx")
       expect(names).not.toContain("import_batches_user_status_created_idx")
-      expect(names).not.toContain("import_batches_user_created_idx")
+      expect(names).not.toContain("import_batches_user_status_updated_idx")
     } finally {
       db.$client.close()
     }
   })
 
-  it("serves the ordered bootstrap/history reads without a temp B-tree sort", () => {
+  it("serves the ordered terminal/history reads without a temp B-tree sort", () => {
     const db = createTestDb()
     try {
       const userId = seedUser(db)
@@ -98,15 +98,20 @@ describe("import batch indexes", () => {
       db.$client.exec("ANALYZE")
 
       // A handful of active rows may still be sorted (the status index finds
-      // them first); it must never be a full table scan.
+      // them first); it must be an index search, never a full table scan.
       const activePlan = queryPlan(db, ACTIVE_QUERY, userId)
-      expect(activePlan).toContain("USING INDEX")
-      expect(activePlan).not.toContain("SCAN import_batches")
+      expect(activePlan).toMatch(/SEARCH import_batches USING INDEX/)
+      expect(activePlan).not.toMatch(/\bSCAN import_batches\b/)
 
       // The terminal window and the history read are pure ordered index
       // scans for one user; the `id` tie-break must not reintroduce a sort.
-      expect(queryPlan(db, TERMINAL_QUERY, userId)).not.toContain("TEMP B-TREE")
-      expect(queryPlan(db, HISTORY_QUERY, userId)).not.toContain("TEMP B-TREE")
+      const terminalPlan = queryPlan(db, TERMINAL_QUERY, userId)
+      expect(terminalPlan).toContain("import_batches_user_updated_id_idx")
+      expect(terminalPlan).not.toContain("TEMP B-TREE")
+
+      const historyPlan = queryPlan(db, HISTORY_QUERY, userId)
+      expect(historyPlan).toContain("import_batches_user_created_id_idx")
+      expect(historyPlan).not.toContain("TEMP B-TREE")
     } finally {
       db.$client.close()
     }

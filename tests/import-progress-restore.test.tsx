@@ -6,8 +6,8 @@ import { toast } from "sonner"
 import {
   ActiveImportProvider,
   useActiveImport,
-  type ImportBatchState,
 } from "@/components/active-import-provider"
+import type { ImportBatchRow } from "@/lib/contracts/imports"
 import { ImportProgressPill } from "@/components/import-progress-pill"
 import { renderWithQuery, stubFetch, stubLocalStorage } from "./helpers-dom"
 
@@ -17,10 +17,14 @@ const ACK_KEY_1 = `geldlage.import.acknowledged.${STORAGE_ID_1}`
 const ACK_KEY_2 = `geldlage.import.acknowledged.${STORAGE_ID_2}`
 const DISMISSED_KEY_1 = `geldlage.import.dismissed.${STORAGE_ID_1}`
 
-function batch(overrides: Partial<ImportBatchState> = {}): ImportBatchState {
+function batch(overrides: Partial<ImportBatchRow> = {}): ImportBatchRow {
   return {
     id: "batch-1",
+    userId: 1,
     fileName: "umsatz.csv",
+    accountId: null,
+    snapshotDate: null,
+    snapshotAmountCents: null,
     status: "labeling",
     error: null,
     rowsTotal: 10,
@@ -37,7 +41,7 @@ function batch(overrides: Partial<ImportBatchState> = {}): ImportBatchState {
   }
 }
 
-function marker(b: ImportBatchState): string {
+function marker(b: ImportBatchRow): string {
   return `${b.status}:${b.updatedAt}`
 }
 
@@ -90,8 +94,8 @@ function throwingStorage(): Storage {
 function discovery(
   overrides: Partial<{
     storageId: string
-    active: ImportBatchState | null
-    recentOutcomes: ImportBatchState[]
+    active: ImportBatchRow | null
+    recentOutcomes: ImportBatchRow[]
   }> = {}
 ) {
   return {
@@ -651,6 +655,43 @@ describe("import progress discovery", () => {
     )
 
     expect(seen).not.toContain(active.id)
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
+  })
+
+  it("keeps a dismissed re-pointed labeling run hidden until it completes again", async () => {
+    // Label deletion flips a completed batch back to labeling but keeps its
+    // completedAt; a dismissal recorded for that run must keep covering it.
+    const rePointed = batch({
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            id: rePointed.id,
+            completedAt: "2026-01-01T11:00:00.000Z",
+          },
+        ],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: rePointed }) },
+      { url: "/api/imports/batch-1", json: rePointed },
+    ])
+
+    const { queryClient } = renderProvider()
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import-current"])).toEqual(
+        discovery({ active: rePointed })
+      )
+    )
     expect(
       screen.queryByText("Kategorien werden ermittelt…")
     ).not.toBeInTheDocument()

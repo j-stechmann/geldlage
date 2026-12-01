@@ -1,13 +1,10 @@
-/** Canonical import status vocabulary (single source for every union). */
-export const IMPORT_STATUSES = [
-  "parsing",
-  "importing",
-  "labeling",
-  "completed",
-  "failed",
-] as const
+/**
+ * Client-safe import presentation helpers (status labels + fallbacks).
+ * Do not import `lib/db`/drizzle here: the pill, page and routes share it.
+ */
+import { IMPORT_STATUSES, type ImportStatus } from "@/lib/contracts/imports"
 
-export type ImportStatus = (typeof IMPORT_STATUSES)[number]
+export { IMPORT_STATUSES, type ImportStatus }
 
 export const ACTIVE_IMPORT_STATUSES = [
   "parsing",

@@ -247,6 +247,33 @@ describe("GET /api/imports/current", () => {
     ])
   })
 
+  it("includes an outcome exactly at the 24 h boundary and excludes older ones", async () => {
+    // Fake now is 2026-02-01T23:30:00.000Z; `gte` makes the boundary inclusive.
+    seedBatch(
+      userA,
+      "at-boundary",
+      "completed",
+      "2026-01-31T10:00:00.000Z",
+      "2026-01-31T23:30:00.000Z"
+    )
+    seedBatch(
+      userA,
+      "one-ms-too-old",
+      "failed",
+      "2026-01-31T10:00:00.000Z",
+      "2026-01-31T23:29:59.999Z"
+    )
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.recentOutcomes.map((b: { id: string }) => b.id)).toEqual([
+      "at-boundary",
+    ])
+  })
+
   it("filters outcomes by when they became final, not by creation time", async () => {
     // Created recently but finished >24 h ago: excluded. Created long ago but
     // finished inside the window: included. Only `updatedAt` matters.

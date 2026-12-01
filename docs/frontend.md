@@ -398,7 +398,10 @@ Outcomes are recorded in `localStorage` under a per-identity key
 `batches` maps each batch id to its status + `updatedAt`. `<storageId>` is an
 opaque hash of the OIDC issuer + subject returned by the bootstrap endpoint,
 not `users.id`: the numeric key is an `AUTOINCREMENT` value that can be
-recycled after a fresh-start DB wipe. Writes are best-effort read-merge-write
+recycled after a fresh-start DB wipe. The namespace derives from the
+configured OIDC issuer, so changing `OIDC_ISSUER_URL` intentionally starts a
+fresh browser namespace (acks/dismissals reset once). Writes are best-effort
+read-merge-write
 and keep the newer marker when two tabs advanced the same batch, so another
 tab's acknowledgments are not overwritten. If `localStorage` is unavailable,
 the same data falls back to `sessionStorage`, which at least survives reloads
@@ -409,9 +412,11 @@ replay its toast.
 Dismissing the pill hides only that batch, not a different discovered import
 that is still running. An active batch's dismissal is persisted per identity
 (`geldlage.import.dismissed.<storageId>`, `{version: 1, entries}`) as the batch
-id plus the batch's `completedAt` epoch, so it survives reloads and stage
-transitions (`parsing → importing → labeling` bumps `updatedAt`, not the
-epoch); a later re-pointed run has a newer `completedAt` and shows again.
+id plus its `completedAt` completion epoch. Stage transitions do not change
+that epoch, so a dismissal survives reloads while the same run (including the
+re-point that follows a completion) continues; when the run completes again
+the epoch advances, so a later re-pointed run shows. If the user dismissed the
+re-pointed run itself, it stays hidden until that run completes again.
 Dismissals of terminal cards are session-only: a terminal batch is never
 restored as an active card, and a later re-point must surface the new run. The
 in-memory dismissal hides the batch for the rest of the tab session either

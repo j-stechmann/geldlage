@@ -1,10 +1,12 @@
+/**
+ * Client-safe German import copy (toast, pill, history). No DB imports.
+ */
+import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
+
 /** German duplicate count used by the import toast, pill and history. */
 export function duplicateLabel(count: number): string {
   return `${count} ${count === 1 ? "Duplikat" : "Duplikate"}`
 }
-
-/** Written by startup recovery; keep producer and translation in sync. */
-export const IMPORT_ERROR_SERVER_RESTART = "interrupted by server restart"
 
 const IMPORT_ERROR_MESSAGES = new Map<string, string>([
   [IMPORT_ERROR_SERVER_RESTART, "Vom Serverneustart unterbrochen"],

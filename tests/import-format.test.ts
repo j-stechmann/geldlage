@@ -3,18 +3,10 @@ import { duplicateLabel, importErrorText } from "@/lib/import/format"
 import {
   IMPORT_HISTORY_STATUS_LABELS,
   IMPORT_STAGE_LABELS,
+  IMPORT_STATUSES,
   importHistoryStatusLabel,
   importStageLabel,
-  type ImportStatus,
 } from "@/lib/import/status"
-
-const IMPORT_STATUSES: ImportStatus[] = [
-  "parsing",
-  "importing",
-  "labeling",
-  "completed",
-  "failed",
-]
 
 describe("duplicateLabel", () => {
   it("singularizes exactly one duplicate and pluralizes the rest", () => {

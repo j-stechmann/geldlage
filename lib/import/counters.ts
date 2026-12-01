@@ -9,11 +9,11 @@ export interface LabelCounters {
   labelsFailed: number
 }
 
-const ZERO_COUNTERS: LabelCounters = {
+const ZERO_COUNTERS: LabelCounters = Object.freeze({
   labelsTotal: 0,
   labelsDone: 0,
   labelsFailed: 0,
-}
+})
 
 /**
  * Compute label progress for several batches in one grouped read. Same live

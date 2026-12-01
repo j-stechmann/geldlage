@@ -1,11 +1,21 @@
 /**
- * Import wire contracts.
+ * Import wire contracts (ADR-0037/ADR-0039).
  *
  * Client-safe: no drizzle, no `lib/db`, no server-only imports. The import
  * progress provider and the import routes share these shapes so the
- * bootstrap/history payload cannot drift between the two sides (ADR-0037,
- * ADR-0039).
+ * bootstrap/history payload cannot drift between the two sides.
  */
+
+/** Canonical import status vocabulary (single source for every union). */
+export const IMPORT_STATUSES = [
+  "parsing",
+  "importing",
+  "labeling",
+  "completed",
+  "failed",
+] as const
+
+export type ImportStatus = (typeof IMPORT_STATUSES)[number]
 
 /**
  * How many completed/failed outcomes the bootstrap replays, newest first.
@@ -17,13 +27,18 @@ export const IMPORT_RECENT_OUTCOME_LIMIT = 10
 
 /**
  * A batch as the import APIs serve it: the persisted row plus live label
- * counters. `status` is raw DB text rather than the closed union: the table
- * has no CHECK constraint, so a client must render an unknown value instead
- * of an empty badge (see `importStageLabel`/`importHistoryStatusLabel`).
+ * counters. The stored `labels_*` columns are replaced by the live values of
+ * the same keys. `status` is raw DB text rather than the closed union: the
+ * table has no CHECK constraint, so a client must render an unknown value
+ * instead of an empty badge (see `importStageLabel`/`importHistoryStatusLabel`).
  */
-export interface ImportBatchState {
+export interface ImportBatchRow {
   id: string
+  userId: number
   fileName: string
+  accountId: number | null
+  snapshotDate: string | null
+  snapshotAmountCents: number | null
   status: string
   error: string | null
   rowsTotal: number
@@ -48,12 +63,12 @@ export interface ImportBootstrapResponse {
    */
   storageId: string
   /** Newest `parsing`/`importing`/`labeling` batch, if any. */
-  active: ImportBatchState | null
+  active: ImportBatchRow | null
   /** Unacknowledged-until-proven-otherwise terminal outcomes, newest first. */
-  recentOutcomes: ImportBatchState[]
+  recentOutcomes: ImportBatchRow[]
 }
 
 /** `GET /api/imports/history` — newest first, bounded by the route. */
 export interface ImportHistoryResponse {
-  batches: ImportBatchState[]
+  batches: ImportBatchRow[]
 }

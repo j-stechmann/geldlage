@@ -280,7 +280,9 @@ function HistoryTable() {
                       : ""}
                   </p>
                   {b.error && (
-                    <p className="mt-1 text-xs text-destructive">{b.error}</p>
+                    <p className="mt-1 text-xs text-destructive">
+                      {importErrorText(b.error)}
+                    </p>
                   )}
                 </div>
                 <Badge
