@@ -4872,6 +4872,79 @@ describe("import browser store", () => {
     expect(readDismissed(STORAGE_ID_1)).toEqual([])
   })
 
+  it("does not let a stale queued dismissal rewind a later entryAt", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 7,
+        entries: [{ id: "batch-a", completedAt: null }],
+        entryAt: { "batch-a": 7 },
+      })
+    )
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-a", completedAt: null }], 5)
+
+    expect(readDismissed(STORAGE_ID_1)).toEqual([
+      { id: "batch-a", completedAt: null },
+    ])
+    const stored = JSON.parse(
+      localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+    ) as { entryAt: Record<string, number> }
+    expect(stored.entryAt["batch-a"]).toBe(7)
+  })
+
+  it("does not let a queued show clear a later cross-tab dismissal", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 7,
+        entries: [{ id: "batch-a", completedAt: null }],
+        entryAt: { "batch-a": 7 },
+      })
+    )
+
+    // The show happened at t=5; a dismissal at t=7 arrived before the flush.
+    removeDismissed(STORAGE_ID_1, "batch-a", 5)
+
+    expect(readDismissed(STORAGE_ID_1)).toEqual([
+      { id: "batch-a", completedAt: null },
+    ])
+  })
+
+  it("filters a stale id carried by a cross-tab write", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [{ id: "batch-x", completedAt: null }],
+        entryAt: { "batch-x": 1 },
+      })
+    )
+    // The writing tab cannot see Tab A's show tombstone yet.
+    vi.stubGlobal("sessionStorage", throwingStorage())
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-y", completedAt: null }])
+    expect(
+      (
+        JSON.parse(localStorage.getItem(DISMISSED_KEY_1) ?? "null") as {
+          entries: Array<{ id: string }>
+        }
+      ).entries.map((entry) => entry.id)
+    ).toContain("batch-x")
+
+    // Tab A's frozen-copy tombstone now becomes readable here.
+    stubSessionStorage()
+    sessionStorage.setItem(
+      `geldlage.import.dismissed-removed.${STORAGE_ID_1}`,
+      JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-x": 10 } })
+    )
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).not.toContain("batch-x")
+    expect(ids).toContain("batch-y")
+  })
+
   it("keeps real completion epochs when many loading dismissals exist", () => {
     for (let i = 0; i < 50; i++) {
       writeDismissed(STORAGE_ID_1, [{ id: `loading-${i}`, completedAt: null }])

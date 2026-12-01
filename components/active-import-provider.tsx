@@ -234,7 +234,8 @@ export function ActiveImportProvider({
     Array<{ entry: DismissedEntry; at: number }>
   >([])
   /** Un-dismissals recorded before discovery resolved their namespace. */
-  const pendingShownRef = React.useRef<Set<string>>(new Set())
+  /** Un-dismissals recorded before discovery, with their user-action time. */
+  const pendingShownRef = React.useRef<Map<string, number>>(new Map())
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
   /**
@@ -357,8 +358,8 @@ export function ActiveImportProvider({
       pendingDismissalsRef.current = []
     }
     if (pendingShownRef.current.size > 0) {
-      for (const id of pendingShownRef.current) {
-        removeDismissed(storageId, id)
+      for (const [id, shownAt] of pendingShownRef.current) {
+        removeDismissed(storageId, id, shownAt)
       }
       pendingShownRef.current.clear()
     }
@@ -706,7 +707,7 @@ export function ActiveImportProvider({
       if (storageId !== null) {
         removeDismissed(storageId, batchId)
       } else {
-        pendingShownRef.current.add(batchId)
+        pendingShownRef.current.set(batchId, Date.now())
       }
       startPolling(batchId)
     },

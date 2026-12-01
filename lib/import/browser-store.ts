@@ -382,9 +382,16 @@ export function writeDismissed(
   for (const entry of existing) merged.set(entry.id, entry)
   const newIds = new Set<string>()
   for (const entry of newlyDismissed) {
+    const current = merged.get(entry.id)
+    // A stale tab must not replace a newer completion epoch with an older one
+    // (or with an un-completed `null`): the higher epoch is the newer run.
+    if (current && (current.completedAt ?? "") > (entry.completedAt ?? "")) {
+      continue
+    }
     // A dismissal queued before discovery can be flushed after another tab's
-    // later "Fortschritt anzeigen". Its recorded action time predates the
-    // tombstone, so it must not clear the show or resurrect the entry.
+    // later dismissal or "Fortschritt anzeigen". Its recorded action time must
+    // not rewind the per-id write time or clear the later tombstone.
+    if (dismissedAt < (entryAt[entry.id] ?? 0)) continue
     const removalAt = removed[entry.id]
     if (removalAt !== undefined && dismissedAt < removalAt) continue
     // An explicit re-dismissal clears the old removal tombstone and stamps a
@@ -392,12 +399,6 @@ export function writeDismissed(
     // this entry after any later unrelated write bumps the store-wide time.
     delete removed[entry.id]
     entryAt[entry.id] = dismissedAt
-    const current = merged.get(entry.id)
-    // A stale tab must not replace a newer completion epoch with an older one
-    // (or with an un-completed `null`): the higher epoch is the newer run.
-    if (current && (current.completedAt ?? "") > (entry.completedAt ?? "")) {
-      continue
-    }
     if (!existingIds.has(entry.id)) newIds.add(entry.id)
     merged.delete(entry.id)
     merged.set(entry.id, entry)
@@ -433,7 +434,11 @@ export function writeDismissed(
  * requested id, then write the union to both so a new tab cannot resurrect
  * it and unrelated dismissals are not dropped.
  */
-export function removeDismissed(storageId: string, id: string) {
+export function removeDismissed(
+  storageId: string,
+  id: string,
+  removedAt = Date.now()
+) {
   const copies = readDismissedCopies(storageId)
   if (copies.length === 0) return
   // Nothing to clear: do not create a tombstone for an id that was never
@@ -443,9 +448,14 @@ export function removeDismissed(storageId: string, id: string) {
     return
   }
   const entryAt = mergeEntryAt(copies)
-  delete entryAt[id]
+  // A show only clears a dismissal that existed when the user clicked it. A
+  // later cross-tab dismissal must win even if this queued show flushes later.
+  const removeEntry = (entryAt[id] ?? 0) <= removedAt
+  if (removeEntry) delete entryAt[id]
   const entries = trimDismissedEntries(
-    mergeDismissedCopies(copies).filter((entry) => entry.id !== id)
+    mergeDismissedCopies(copies).filter(
+      (entry) => !(removeEntry && entry.id === id)
+    )
   )
   const keptIds = new Set(entries.map((entry) => entry.id))
   const store: DismissedStore = {
@@ -460,8 +470,11 @@ export function removeDismissed(storageId: string, id: string) {
     JSON.stringify({ ...store, savedAt: Date.now() })
   )
   // Remember the removal so a later unrelated union cannot resurrect the
-  // entry from a quota-frozen copy that never accepted this write.
-  writeRemoved(storageId, { ...readRemoved(storageId), [id]: Date.now() })
+  // entry from a quota-frozen copy that never accepted this write. Never
+  // overwrite a newer tombstone written by another tab.
+  const removed = readRemoved(storageId)
+  removed[id] = Math.max(removed[id] ?? 0, removedAt)
+  writeRemoved(storageId, removed)
 }
 
 function markerFor(batch: ImportBatchRow): string {
