@@ -367,7 +367,8 @@ export function isDismissedByEntry(
 
 export function writeDismissed(
   storageId: string,
-  newlyDismissed: DismissedEntry[]
+  newlyDismissed: DismissedEntry[],
+  dismissedAt = Date.now()
 ) {
   // Merge first, then protect only ids that are actually new: reserving a
   // slot for an id that replaces/skips an existing entry would evict an
@@ -381,11 +382,16 @@ export function writeDismissed(
   for (const entry of existing) merged.set(entry.id, entry)
   const newIds = new Set<string>()
   for (const entry of newlyDismissed) {
+    // A dismissal queued before discovery can be flushed after another tab's
+    // later "Fortschritt anzeigen". Its recorded action time predates the
+    // tombstone, so it must not clear the show or resurrect the entry.
+    const removalAt = removed[entry.id]
+    if (removalAt !== undefined && dismissedAt < removalAt) continue
     // An explicit re-dismissal clears the old removal tombstone and stamps a
     // per-id write time so a stale tombstone in a frozen copy cannot filter
     // this entry after any later unrelated write bumps the store-wide time.
     delete removed[entry.id]
-    entryAt[entry.id] = Date.now()
+    entryAt[entry.id] = dismissedAt
     const current = merged.get(entry.id)
     // A stale tab must not replace a newer completion epoch with an older one
     // (or with an un-completed `null`): the higher epoch is the newer run.

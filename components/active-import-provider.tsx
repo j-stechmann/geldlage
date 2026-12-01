@@ -230,7 +230,9 @@ export function ActiveImportProvider({
   )
   const shownBatchIdsRef = React.useRef<Set<string>>(new Set())
   /** Active dismissals recorded before discovery resolved their namespace. */
-  const pendingDismissalsRef = React.useRef<DismissedEntry[]>([])
+  const pendingDismissalsRef = React.useRef<
+    Array<{ entry: DismissedEntry; at: number }>
+  >([])
   /** Un-dismissals recorded before discovery resolved their namespace. */
   const pendingShownRef = React.useRef<Set<string>>(new Set())
   const queryClient = useQueryClient()
@@ -258,6 +260,7 @@ export function ActiveImportProvider({
   const dismissBatches = React.useCallback(
     (items: Array<ImportBatchRow | string | null>) => {
       const added: DismissedEntry[] = []
+      const dismissedAt = Date.now()
       let changed = false
       let shownChanged = false
       for (const item of items) {
@@ -286,9 +289,11 @@ export function ActiveImportProvider({
       if (added.length === 0) return
       const storageId = storageIdRef.current
       if (storageId !== null) {
-        writeDismissed(storageId, added)
+        writeDismissed(storageId, added, dismissedAt)
       } else {
-        pendingDismissalsRef.current.push(...added)
+        pendingDismissalsRef.current.push(
+          ...added.map((entry) => ({ entry, at: dismissedAt }))
+        )
       }
     },
     []
@@ -346,7 +351,9 @@ export function ActiveImportProvider({
     // (storageId still unknown). They carry their original completion epoch,
     // so stage transitions cannot prematurely resurface the batch.
     if (pendingDismissalsRef.current.length > 0) {
-      writeDismissed(storageId, pendingDismissalsRef.current)
+      for (const pending of pendingDismissalsRef.current) {
+        writeDismissed(storageId, [pending.entry], pending.at)
+      }
       pendingDismissalsRef.current = []
     }
     if (pendingShownRef.current.size > 0) {
@@ -691,7 +698,7 @@ export function ActiveImportProvider({
         }
       }
       pendingDismissalsRef.current = pendingDismissalsRef.current.filter(
-        (entry) => entry.id !== batchId
+        (pending) => pending.entry.id !== batchId
       )
       setDismissedBatchIds(new Set(dismissedRef.current))
       setShownBatchIds(new Set(shownBatchIdsRef.current))

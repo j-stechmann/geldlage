@@ -4823,19 +4823,15 @@ describe("import browser store", () => {
 
   it("keeps a frozen-copy tombstone when a later unrelated write carries the stale id", () => {
     // Tab A showed X while localStorage was frozen (tombstone only in its
-    // session). Tab B later wrote Y to the now-writable shared copy and
-    // unioned the stale X in; X's own entryAt predates the tombstone, so it
-    // must still be filtered even though the store-wide savedAt is newer.
+    // session). Tab B later writes Y to the now-writable shared copy; the
+    // write must not carry the stale X, whose entryAt predates the tombstone.
     localStorage.setItem(
       DISMISSED_KEY_1,
       JSON.stringify({
         version: 1,
-        savedAt: 30,
-        entries: [
-          { id: "batch-x", completedAt: null },
-          { id: "batch-y", completedAt: null },
-        ],
-        entryAt: { "batch-x": 1, "batch-y": 30 },
+        savedAt: 1,
+        entries: [{ id: "batch-x", completedAt: null }],
+        entryAt: { "batch-x": 1 },
       })
     )
     sessionStorage.setItem(
@@ -4843,9 +4839,37 @@ describe("import browser store", () => {
       JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-x": 10 } })
     )
 
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-y", completedAt: null }])
+
     const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
     expect(ids).not.toContain("batch-x")
     expect(ids).toContain("batch-y")
+    const written = JSON.parse(
+      localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+    ) as { entries: Array<{ id: string }> }
+    expect(written.entries.map((entry) => entry.id)).not.toContain("batch-x")
+  })
+
+  it("does not let a queued dismissal older than a show clear the tombstone", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [{ id: "batch-a", completedAt: null }],
+        entryAt: { "batch-a": 1 },
+      })
+    )
+    sessionStorage.setItem(
+      `geldlage.import.dismissed-removed.${STORAGE_ID_1}`,
+      JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-a": 10 } })
+    )
+
+    // The dismissal was recorded at t=5 (before the show at t=10) and only
+    // flushed later; it must not win over the show.
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-a", completedAt: null }], 5)
+
+    expect(readDismissed(STORAGE_ID_1)).toEqual([])
   })
 
   it("keeps real completion epochs when many loading dismissals exist", () => {
