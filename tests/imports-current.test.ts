@@ -41,12 +41,16 @@ describe("GET /api/imports/current", () => {
     expect(res.status).toBe(401)
   })
 
-  it("returns nulls when the user has no batches", async () => {
+  it("returns the session user id and nulls when the user has no batches", async () => {
     const res = await getCurrentImport(
       await authedRequest("http://test/api/imports/current", userA)
     )
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ active: null, latestTerminal: null })
+    expect(await res.json()).toEqual({
+      userId: userA,
+      active: null,
+      latestTerminal: null,
+    })
   })
 
   it("returns the newest active batch and the latest terminal outcome", async () => {
@@ -58,6 +62,7 @@ describe("GET /api/imports/current", () => {
     )
     const body = await res.json()
 
+    expect(body.userId).toBe(userA)
     expect(body.active.id).toBe("old-labeling")
     expect(body.active.labelsTotal).toBe(0)
     expect(body.latestTerminal.id).toBe("new-failed")

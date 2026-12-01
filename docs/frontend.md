@@ -381,10 +381,13 @@ terminal batch. An active batch is shown immediately through the
 `["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
 freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
 until the worker drains it). A terminal outcome is announced once with the
-normal completion/failure toast and recorded in `localStorage`
-(`geldlage.import.acknowledged`, keyed by batch id, status and `updatedAt`) so
-it does not replay; a fresh browser acknowledges an old success silently but
-still surfaces a latest failure once.
+normal completion/failure toast and recorded in `localStorage` under a
+per-user key (`geldlage.import.acknowledged.<userId>`) as
+`{initialized, batches}`, where `batches` maps each batch id to its status +
+`updatedAt`. Keeping one marker per batch (rather than a single slot) means an
+older active batch that finishes later cannot clobber a newer batch's marker
+and replay its toast. A browser that has not yet seen this user acknowledges
+an old success silently but still surfaces a latest failure once.
 
 ## Header nav & session chip
 

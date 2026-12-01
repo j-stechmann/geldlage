@@ -51,6 +51,7 @@ export async function GET(request: NextRequest) {
           .get()
 
   return NextResponse.json({
+    userId: session.uid,
     active: active ? withLabelCounters(active) : null,
     latestTerminal: latestTerminal ? withLabelCounters(latestTerminal) : null,
   })
