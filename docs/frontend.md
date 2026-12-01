@@ -485,7 +485,7 @@ history row for an active batch that is not already visible offers
 **"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
 in-memory one), moves keyboard focus to the restored pill, and brings it back. An
 active batch's dismissal is persisted per identity
-(`geldlage.import.dismissed.<storageId>`, `{version: 1, savedAt, entries}`) as
+(`geldlage.import.dismissed.<storageId>`, `{version: 1, savedAt, entries, entryAt}`) as
 the batch id plus its `completedAt` completion epoch. Stage transitions do not
 change that epoch, so a dismissal survives
 reloads while the same run (including the re-point that follows a completion)

@@ -42,9 +42,11 @@ problem is discovery, not progress transport.
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and, when the browser still has the
      prior completion marker, announces its next completion as a
-     re-categorization without the original import counts. A fresh browser has
-     no prior marker and cannot distinguish the two; it gets the normal import
-     copy. Writes are read-merge-write, keeping the newer marker when two
+     re-categorization without the original import counts. A fresh browser that
+     only sees the already-finished outcome has no prior marker and cannot
+     distinguish the two; it gets the normal import copy (a fresh browser that
+     loads while the re-pointed run is still active can detect the later
+     `completedAt` change and still announces a re-categorization). Writes are read-merge-write, keeping the newer marker when two
      tabs advanced the same batch; reads treat a marker at the same or a newer
      timestamp as already acknowledging an older snapshot. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to

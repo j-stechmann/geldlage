@@ -548,7 +548,10 @@ export function runReconcileAndDedupeStage(
       rowsImported: imported,
       rowsDuplicate: duplicateCount,
       rowsUpdated: updatedCount,
-      labelsTotal: imported,
+      // Same definition as the re-point/retry paths: every labelable row the
+      // batch now owns, including re-pointed updates. `imported` alone would
+      // make the stored counters disagree with a later live recount.
+      labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
       updatedAt: new Date().toISOString(),
     })
     .where(eq(importBatches.id, batchId))

@@ -586,7 +586,10 @@ export function ActiveImportProvider({
     visibleManualId !== null
       ? (batchById.get(visibleManualId) ?? null)
       : visibleDiscoveredId !== null
-        ? (batchById.get(visibleDiscoveredId) ?? null)
+        ? // The bootstrap row is the placeholder for the [id] query; a failed
+          // *first* fetch leaves `data` empty, so fall back to it instead of
+          // blanking the pill/card (a 404 is handled by visibleDiscoveredId).
+          liveDiscovered
         : null
 
   /**

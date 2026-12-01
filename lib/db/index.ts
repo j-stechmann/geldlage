@@ -403,8 +403,9 @@ export function ensureSchema() {
 
 /**
  * Idempotent migrations: column additions for tables that already exist on
- * disk (CREATE TABLE IF NOT EXISTS never alters a live table). Re-checked on
- * every getDb() so a hot-reload picks up new columns without a restart.
+ * disk (CREATE TABLE IF NOT EXISTS never alters a live table). Dev re-checks
+ * on every getDb() so a hot-reload picks up new columns without a restart;
+ * production runs once per process on the first getDb() (see getDb below).
  * The color backfill is skipped once settled per db instance (WeakSet): a
  * hot-reload creates a fresh singleton, so the check always runs when it
  * can find work, and the per-request COUNT scan only costs one boot.

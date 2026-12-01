@@ -133,7 +133,9 @@ flowchart LR
 
 Route handlers never await DB calls (better-sqlite3 is synchronous); the only
 `await`s in handlers are for `params` (Next 16 promise convention), request
-bodies, and the LLM health proxy.
+bodies, and the LLM health proxy. Schema setup runs once per process in
+production on the first `getDb()`; development re-checks migrations on every
+`getDb()` so a hot reload picks up new columns without a restart.
 
 ## Stack summary
 
@@ -186,7 +188,7 @@ These hold everywhere in the codebase and are the backbone of the test suite:
 ('parsing','importing','labeling')` for the active pick. The partial index
   is user-scoped and already ordered, so even the oldest stuck `labeling`
   row is one range scan with no temp B-tree (`tests/import-indexes.test.ts`
-  asserts the plan with and without `ANALYZE`).
+  checks the active pick's plan with and without `ANALYZE`).
 - `GET /api/transactions` caps `pageSize` at 100; imports history returns the
   latest 50 batches plus up to 50 active batches (the active merge keeps an old
   stuck run reachable even beyond the 50-row window).

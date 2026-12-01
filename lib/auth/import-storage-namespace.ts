@@ -11,8 +11,10 @@ import type { SessionClaims } from "@/lib/auth/session"
  * durable across restarts and fresh-start DB wipes; `users.id` is an
  * AUTOINCREMENT key that can be recycled and must not name user storage.
  *
- * Hashing keeps the value localStorage-key-safe and avoids exposing the
- * subject verbatim in client-side storage.
+ * Hashing keeps the value localStorage-key-safe and does not put the subject
+ * verbatim (or as a readable delimiter-joined pair) into client-side storage.
+ * It is deterministic and unsalted, so it provides key safety/opacity, not
+ * secrecy against someone who can run the same guess locally.
  */
 export function importStorageNamespace(
   session: Pick<SessionClaims, "iss" | "sub">

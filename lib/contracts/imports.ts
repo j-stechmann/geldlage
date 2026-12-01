@@ -73,8 +73,9 @@ export interface ImportBatchRow {
   createdAt: string
   updatedAt: string
   /**
-   * Last completion epoch. `null` until the batch first completes; a failed
-   * run never completes, and a re-pointed run keeps the previous epoch.
+   * Last completion epoch. `null` until the batch first completes; a re-pointed
+   * run keeps the previous epoch, while a failure transition clears it (a
+   * failed batch that is later retried can complete and get a fresh epoch).
    */
   completedAt: string | null
 }

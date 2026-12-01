@@ -866,6 +866,31 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps the bootstrap snapshot when the discovered status fetch errors", async () => {
+    const active = batch({
+      id: "discovered",
+      fileName: "early.csv",
+      status: "labeling",
+    })
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/discovered", status: 500, json: {} },
+    ])
+
+    renderProvider()
+
+    // The bootstrap row paints immediately; a failed first [id] fetch must
+    // not replace it with the generic loading pill or blank the active card.
+    expect(await screen.findByText("early.csv")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText("Import-Fortschritt wird geladen…")
+    ).not.toBeInTheDocument()
+  })
+
   it("persists a re-pointed epoch when a restored loading pill is dismissed", async () => {
     const rePointed = batch({
       id: "pending",
