@@ -113,7 +113,9 @@ problem is discovery, not progress transport.
      and the newest 50 are kept) so a quota-frozen copy that never accepted the
      removal cannot resurrect the entry on a later union while that tombstone
      stays readable in either copy; a later explicit dismissal clears that
-     id's tombstone. A `null` (never
+     id's tombstone. A write carries only the tombstones it intentionally adds
+     or clears; it re-reads both copies first, so a concurrent show's clear is
+     never undone by a stale snapshot. A `null` (never
      completed) dismissal reserves one of the 50 slots so a pile of completed
      runs cannot evict an active first import.
 

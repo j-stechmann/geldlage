@@ -54,8 +54,13 @@
   action time and every outcome the bootstrap still returns is re-touched, so
   a just-acknowledged older outcome cannot be evicted and replayed on every
   load; same-millisecond `completed`/`failed` transitions are distinct
-  acknowledgment markers; and the partial active-import index is rebuilt when
-  its status predicate changes.
+  acknowledgment markers; the partial active-import index is rebuilt when
+  its status predicate changes; and an unrelated dismissal write no longer
+  re-adds a removal tombstone another tab cleared, so a concurrent
+  "Fortschritt anzeigen" cannot be undone by a stale snapshot.
+- **startup schema setup**: the boot hook no longer repeats the idempotent
+  schema migration after `getDb()` already created the tables and ran it, so
+  the legacy-user scan is not paid twice per production process.
 
 ## v1.25.0
 

@@ -5265,6 +5265,53 @@ describe("import browser store", () => {
     expect(stored.ids).not.toHaveProperty("batch-a")
   })
 
+  it("does not resurrect a tombstone another tab clears during a dismissal write", () => {
+    const base = localStorage
+    base.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        savedAt: 1,
+        entries: [{ id: "batch-x", completedAt: null }],
+        entryAt: { "batch-x": 1 },
+      })
+    )
+    base.setItem(
+      REMOVED_KEY_1,
+      JSON.stringify({ version: 1, savedAt: 10, ids: { "batch-x": 10 } })
+    )
+    const storage: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      key: (index: number) => base.key(index),
+      removeItem: (key: string) => base.removeItem(key),
+      getItem: (key: string) => base.getItem(key),
+      setItem: (key: string, value: string) => {
+        base.setItem(key, value)
+        // A concurrent "Fortschritt anzeigen" for batch-x lands after this
+        // write's initial snapshot but before its tombstone write: it removes
+        // the entry and clears the tombstone in both copies.
+        if (key === DISMISSED_KEY_1) {
+          base.removeItem(REMOVED_KEY_1)
+          sessionStorage.removeItem(REMOVED_KEY_1)
+        }
+      },
+    }
+    vi.stubGlobal("localStorage", storage)
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-y", completedAt: null }])
+
+    const stored = JSON.parse(
+      (base.getItem(REMOVED_KEY_1) as string) ?? "{}"
+    ) as { ids?: Record<string, number> }
+    // The stale snapshot must not put batch-x's cleared tombstone back (that
+    // would re-hide the entry a frozen copy still carries).
+    expect(stored.ids).not.toHaveProperty("batch-x")
+    expect(stored.ids).not.toHaveProperty("batch-y")
+  })
+
   it("preserves a dismissal another tab writes during a dismissal write", () => {
     const base = localStorage
     const concurrent = JSON.stringify({

@@ -394,11 +394,21 @@ export function createSchemaSqlite(db: Db) {
   // defs in schema.ts must stay in sync with it.
 }
 
-/** Ensure schema exists on the default (file) database. */
+/**
+ * Ensure schema exists on the default (file) database.
+ *
+ * `getDb()` creates the tables on a fresh handle and runs the idempotent
+ * migrations (once per production process, every dev call), so the boot hook
+ * must not run that migration again: repeating it also repeated its legacy-user
+ * scan for no additional guarantee. An injected test handle bypasses getDb's
+ * create/migrate path, so keep the explicit setup for that case.
+ */
 export function ensureSchema() {
   const db = getDb()
-  createSchemaSqlite(db)
-  migrateSchema(db)
+  if (globalRef.__geldlageTestDb === db) {
+    createSchemaSqlite(db)
+    migrateSchema(db)
+  }
 }
 
 /**

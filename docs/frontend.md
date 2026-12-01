@@ -482,7 +482,9 @@ A show also writes a per-id tombstone to
 where `ids` maps batch id to removal time and the newest 50 are kept), so a
 copy that never accepted the removal cannot resurrect the
 entry on a later union while that tombstone remains readable in either copy;
-the dismissal store additionally keeps a per-id
+the writer re-reads both copies first and carries only the tombstone it
+intentionally adds or clears, so a concurrent show's clear is not undone by a
+stale snapshot. The dismissal store additionally keeps a per-id
 `entryAt` write time, so a later explicit dismissal wins over a show that was
 queued before it and flushed afterwards. A never-completed dismissal keeps one
 reserved slot so it cannot be evicted by a pile of completed runs.

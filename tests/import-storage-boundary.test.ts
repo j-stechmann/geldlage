@@ -12,10 +12,14 @@ const SOURCE = /\.(?:ts|tsx)$/
  * implementation (`lib/import/browser-store.ts`).
  */
 const SERVER_ONLY_MODULES = [
+  "@/lib/auth/guard",
   "@/lib/auth/import-storage-namespace",
+  "@/lib/auth/users",
   "@/lib/db",
+  "@/lib/db/schema",
   "@/lib/import/active-query",
   "@/lib/import/counters",
+  "@/lib/import/epoch",
   "@/lib/import/pipeline",
   "@/lib/labeller/service",
 ]

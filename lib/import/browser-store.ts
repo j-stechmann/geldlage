@@ -508,7 +508,12 @@ export function writeDismissed(
     dismissedStorageKey(storageId),
     JSON.stringify({ ...store, savedAt: Date.now() })
   )
-  writeRemoved(storageId, removed, cleared)
+  // Only carry the tombstones this action intentionally clears. Passing the
+  // whole `removed` snapshot read before the store write would re-add a
+  // tombstone another tab cleared (a concurrent "Fortschritt anzeigen")
+  // between our read and this write; `writeRemoved` re-reads the current
+  // copies, so unrelated tombstones are preserved without that stale union.
+  writeRemoved(storageId, {}, cleared)
 }
 
 /**
@@ -551,10 +556,12 @@ export function removeDismissed(
   )
   // Remember the removal so a later unrelated union cannot resurrect the
   // entry from a quota-frozen copy that never accepted this write. Never
-  // overwrite a newer tombstone written by another tab.
-  const removed = readRemoved(storageId)
-  removed[id] = Math.max(removed[id] ?? 0, removedAt)
-  writeRemoved(storageId, removed)
+  // overwrite a newer tombstone written by another tab. Pass only this id:
+  // writeRemoved re-reads the current copies, so a stale snapshot here must
+  // not resurrect an unrelated tombstone another tab cleared.
+  if (removeEntry) {
+    writeRemoved(storageId, { [id]: removedAt })
+  }
 }
 
 function markerFor(batch: ImportBatchRow): string {
