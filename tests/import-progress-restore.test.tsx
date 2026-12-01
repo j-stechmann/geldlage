@@ -1128,6 +1128,62 @@ describe("import progress discovery", () => {
     })
   })
 
+  it("queues showBatch removal of a persisted dismissal until discovery resolves", async () => {
+    const local = batch({ id: "local" })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: local.id, completedAt: null }],
+      })
+    )
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Controls() {
+      const { startPolling, showBatch } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => startPolling(local.id) },
+          "start"
+        ),
+        createElement("button", { onClick: () => showBatch(local.id) }, "show")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery(), gate },
+      { url: `/api/imports/${local.id}`, json: local },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await screen.findByText("umsatz.csv")
+    fireEvent.click(screen.getByText("show"))
+    release()
+
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? "null"
+      ) as { entries: Array<{ id: string }> } | null
+      expect(store?.entries.some((entry) => entry.id === local.id)).toBe(false)
+    })
+  })
+
   it("shows a dismissed batch again via showBatch", async () => {
     const active = batch()
 
