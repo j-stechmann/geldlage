@@ -3,15 +3,21 @@ import type { SessionClaims } from "@/lib/auth/session"
 import { NextResponse } from "next/server"
 import { appOrigin, appUrl } from "@/lib/auth/oidc"
 import { getConfig } from "@/lib/config"
+import { sessionMatchesUser } from "@/lib/auth/users"
 
 /**
  * Resolves the session from the request cookie. Returns null when absent,
- * expired, or tampered (jose signature/exp checks).
+ * expired, or tampered (jose signature/exp checks), and also when the
+ * stateless JWT's `uid` no longer belongs to its `(issuer, subject)` row
+ * (fresh-start wipe, recycled AUTOINCREMENT id — ADR-0032). Route handlers
+ * are the DB-backed auth boundary; proxy.ts stays a stateless cookie gate.
  */
 export async function requireSession(
   request: Request
 ): Promise<SessionClaims | null> {
-  return getSession(request)
+  const session = await getSession(request)
+  if (!session) return null
+  return sessionMatchesUser(session) ? session : null
 }
 
 /**

@@ -54,7 +54,7 @@ function createDb() {
   return drizzle(sqlite, { schema })
 }
 
-type DbHolder = { __geldlageDb?: Db }
+type DbHolder = { __geldlageDb?: Db; __geldlageMigrated?: boolean }
 
 const globalRef = globalThis as unknown as {
   __geldlageDbHolder?: DbHolder
@@ -81,14 +81,26 @@ export function getDb(): Db {
   // an older module (before search_fold existed) would otherwise never gain
   // the function. One-time per connection via the WeakSet in search.ts.
   registerSqlFunctions(holder.__geldlageDb.$client)
-  // cheap idempotent re-check so a hot-reloaded schema heals the file DB
-  migrateSchema(holder.__geldlageDb)
+  // Dev hot reload can change the schema under a surviving connection, so
+  // re-check there. Production only needs the once-per-process migration;
+  // repeating it on every API call (auth now opens the DB per request) would
+  // re-scan users for the legacy-issuer migration and re-read sqlite_master
+  // at 1 Hz.
+  if (process.env.NODE_ENV !== "production" || !holder.__geldlageMigrated) {
+    migrateSchema(holder.__geldlageDb)
+    holder.__geldlageMigrated = true
+  }
   return holder.__geldlageDb
 }
 
 /** For tests: inject an in-memory DB. */
 export function setTestDb(db: Db) {
   globalRef.__geldlageTestDb = db
+}
+
+/** For tests: forget an injected DB so the default path resumes. */
+export function resetTestDbForTest() {
+  globalRef.__geldlageTestDb = undefined
 }
 
 /** For tests: forget the default (file) DB singleton, e.g. after changing DATABASE_PATH. */
@@ -159,6 +171,15 @@ export function createSchemaSqlite(db: Db) {
   `)
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_created_id_idx ON import_batches (user_id, created_at, id)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_updated_id_idx ON import_batches (user_id, updated_at, id)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_active_created_id_idx ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`
   )
   db.run(`
     CREATE TABLE IF NOT EXISTS categories (
@@ -378,17 +399,28 @@ export function createSchemaSqlite(db: Db) {
   // defs in schema.ts must stay in sync with it.
 }
 
-/** Ensure schema exists on the default (file) database. */
+/**
+ * Ensure schema exists on the default (file) database.
+ *
+ * `getDb()` creates the tables on a fresh handle and runs the idempotent
+ * migrations (once per production process, every dev call), so the boot hook
+ * must not run that migration again: repeating it also repeated its legacy-user
+ * scan for no additional guarantee. An injected test handle bypasses getDb's
+ * create/migrate path, so keep the explicit setup for that case.
+ */
 export function ensureSchema() {
   const db = getDb()
-  createSchemaSqlite(db)
-  migrateSchema(db)
+  if (globalRef.__geldlageTestDb === db) {
+    createSchemaSqlite(db)
+    migrateSchema(db)
+  }
 }
 
 /**
  * Idempotent migrations: column additions for tables that already exist on
- * disk (CREATE TABLE IF NOT EXISTS never alters a live table). Re-checked on
- * every getDb() so a hot-reload picks up new columns without a restart.
+ * disk (CREATE TABLE IF NOT EXISTS never alters a live table). Dev re-checks
+ * on every getDb() so a hot-reload picks up new columns without a restart;
+ * production runs once per process on the first getDb() (see getDb below).
  * The color backfill is skipped once settled per db instance (WeakSet): a
  * hot-reload creates a fresh singleton, so the check always runs when it
  * can find work, and the per-request COUNT scan only costs one boot.
@@ -555,6 +587,48 @@ function dropLegacyUserlessTables(db: Db) {
   for (const t of legacy) {
     if (cols(t).length > 0) db.run(`DROP TABLE IF EXISTS ${t}`)
   }
+}
+
+/**
+ * The partial active-import index embeds the status vocabulary in its WHERE
+ * clause. `CREATE INDEX IF NOT EXISTS` silently keeps an old predicate when
+ * that vocabulary changes (or is reordered), so existing DBs would stop using
+ * the index. Rebuild only when the stored predicate differs.
+ */
+function ensureActiveImportIndex(db: Db) {
+  const name = "import_batches_user_active_created_id_idx"
+  const row = db.all<{ sql: string }>(
+    `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${name}'`
+  )[0]
+  const columns = row
+    ? db
+        .all<{ name: string }>(`PRAGMA index_info(${name})`)
+        .map((column) => column.name)
+    : []
+  const columnsMatch =
+    columns.length === 3 &&
+    columns[0] === "user_id" &&
+    columns[1] === "created_at" &&
+    columns[2] === "id"
+  // Normalize quoting/spacing so an equivalent predicate written by another
+  // tool (e.g. `"status" IN (...)`) does not trigger DDL on every request.
+  const normalizedSql = row?.sql
+    .replace(/[`"[\]]/g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase()
+  const expected = schema.ACTIVE_IMPORT_STATUS_SQL.replace(/["`]/g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase()
+  // Compare the whole index SQL, not just the status list: a partial index
+  // carrying an extra predicate (e.g. `AND created_at IS NOT NULL`) has the
+  // right columns/statuses but SQLite cannot prove it for the active query, so
+  // it must be rebuilt too.
+  const expectedSql = `createindex${name}onimport_batches(user_id,created_at,id)wherestatusin(${expected})`
+  if (row && columnsMatch && normalizedSql === expectedSql) return
+  db.run(`DROP INDEX IF EXISTS ${name}`)
+  db.run(
+    `CREATE INDEX IF NOT EXISTS ${name} ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`
+  )
 }
 
 export function migrateSchema(db: Db) {
@@ -730,9 +804,23 @@ export function migrateSchema(db: Db) {
       completed_at TEXT
     )
   `)
+  // Superseded by the user+timestamp indexes: a status prefix cannot satisfy
+  // the ORDER BY across an IN list, and these never carried their own reads.
+  // The names only exist in dev DBs that ran an intermediate build of this
+  // unreleased feature (no released schema has them); dropping them keeps
+  // those DBs from paying the write amplification forever.
+  db.run(`DROP INDEX IF EXISTS import_batches_user_status_created_idx`)
+  db.run(`DROP INDEX IF EXISTS import_batches_user_status_updated_idx`)
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_status_idx ON import_batches (status)`
   )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_created_id_idx ON import_batches (user_id, created_at, id)`
+  )
+  db.run(
+    `CREATE INDEX IF NOT EXISTS import_batches_user_updated_id_idx ON import_batches (user_id, updated_at, id)`
+  )
+  ensureActiveImportIndex(db)
   db.run(`
     CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,

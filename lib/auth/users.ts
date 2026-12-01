@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { getDb } from "@/lib/db"
 import { users } from "@/lib/db/schema"
+import type { SessionClaims } from "@/lib/auth/session"
 
 export interface DbUser {
   id: number
@@ -79,4 +80,31 @@ export function findUserById(id: number): DbUser | null {
   const db = getDb()
   const user = db.select().from(users).where(eq(users.id, id)).get()
   return user ?? null
+}
+
+/**
+ * Resolve the durable identity pair. Unlike `findUserById`, this cannot be
+ * fooled by a recycled `users.id` after a fresh-start wipe (ADR-0032): a
+ * session cookie is a stateless JWT, so its `uid` must be checked against the
+ * row that still owns `(issuer, subject)` before any user-scoped read/write.
+ */
+export function findUserByIdentity(
+  issuer: string,
+  subject: string
+): DbUser | null {
+  const db = getDb()
+  const user = db
+    .select()
+    .from(users)
+    .where(and(eq(users.issuer, issuer), eq(users.subject, subject)))
+    .get()
+  return user ?? null
+}
+
+/** True when the JWT's `uid` still belongs to its `(issuer, subject)` row. */
+export function sessionMatchesUser(
+  session: Pick<SessionClaims, "uid" | "iss" | "sub">
+): boolean {
+  const user = findUserByIdentity(session.iss, session.sub)
+  return user?.id === session.uid
 }

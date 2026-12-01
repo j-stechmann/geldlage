@@ -1,5 +1,81 @@
 # Changelog
 
+## v1.26.0
+
+### Added
+
+- **import progress survives a reload**: a full page load now bootstraps the
+  newest active import/labeling batch and the last 24 hours of terminal
+  outcomes from `GET /api/imports/current`, so the bottom-center progress pill
+  reappears after a reload or in a new tab, and a completion/failure that
+  landed while the page was away is announced once. Versioned, per-identity
+  browser storage (keyed by a hash of the OIDC issuer + subject, never the
+  recyclable `users.id`) dedupes replayed toasts and persists dismissals for
+  the current run; a fresh browser suppresses old success toasts and surfaces
+  only the newest actionable outcome (a failure, or a completion with rows still
+  missing a category). The history row can re-open the pill ("Fortschritt
+  anzeigen"), the active minimize control states that the import keeps
+  running, stale replayed toasts carry their relative age, a failing status
+  poll backs off instead of retrying at 1 Hz, the card badge stays compact so
+  the filename keeps its width (the long stage/re-run copy lives in the card
+  description and the pill), and the missing-category count singularizes as
+  "1 Zeile ohne Kategorie". The pill
+  centers clear of the desktop agent dock, reserves its measured height in the
+  page, lifts and shifts the toast stack clear of the dock (top-center while
+  the full-screen mobile dock is open), shows a dismissible loading state, and
+  moves focus when shown or hidden. Retrying exhausted labels re-points owning
+  completed or failed batches (clearing a stale failure) so an already-observed
+  pill resumes instead of showing a stale terminal count; the history endpoint
+  returns the latest 50 rows plus up to 50 oldest and 50 newest active batches so an older stuck run
+  stays restorable. A completion with rows still missing a category uses a
+  warning toast instead of green success, an unknown-status hint is session-only
+  in the active pill/card but stays visible on the persisted history row, and a
+  label/rule re-run announces
+  "Kategorisierung abgeschlossen" without repeating the original import
+  counts when the browser knows the prior completion. Persisted/upload errors render in German:
+  known messages are mapped, and unrecognized details fall back to a generic
+  sentence (the raw detail stays in the server log). The `/imports` dropzone
+  shares the global CSV-extension guard. See
+  [docs/frontend.md](docs/frontend.md) and
+  [ADR-0039](docs/adr/adr-0039-import-progress-restore.md).
+
+### Fixed
+
+- **identity-safe route sessions**: `requireSession` now also verifies that a
+  stateless JWT's `uid` still belongs to its `(issuer, subject)` row, so an
+  old cookie that survived a fresh-start wipe cannot read or write the new
+  owner of a recycled `AUTOINCREMENT` id; the import bootstrap's uid-scoped
+  rows and issuer+subject-scoped `storageId` therefore always agree.
+- **import restore hardening**: a history restore replaces a stale terminal or
+  older live per-batch cache instead of dismissing the wrong completion epoch;
+  a cross-tab acknowledgment suppresses only the duplicate toast, not this
+  tab's cache invalidations (the visible terminal card is still announced once
+  through the pill's live region); acknowledgment markers are trimmed by
+  action time and every outcome the bootstrap still returns is re-touched, so
+  a just-acknowledged older outcome cannot be evicted and replayed on every
+  load; same-millisecond `completed`/`failed` transitions are distinct
+  acknowledgment markers; the partial active-import index is rebuilt when
+  its status predicate changes; and an unrelated dismissal write no longer
+  re-adds a removal tombstone another tab cleared, so a concurrent
+  "Fortschritt anzeigen" cannot be undone by a stale snapshot.
+- **startup schema setup**: the boot hook no longer repeats the idempotent
+  schema migration after `getDb()` already created the tables and ran it, so
+  the legacy-user scan is not paid twice per production process.
+- **import restore race and isolation hardening**: a local upload whose 202
+  starts polling in the same commit as discovery is still announced as live
+  news instead of being silently acknowledged as first-visit history; label
+  retry and rule-apply re-points only mutate batches owned by the acting user,
+  even when a corrupt transaction link crosses identities.
+- **toast theming**: the import toaster's layout-only `--width` style is
+  merged with Sonner's themed surface variables instead of replacing them, so
+  every toast keeps the app's popover background, border and radius.
+- **import UI review nits**: non-failed history rows no longer show a stale
+  red error line, the missing-error fallback is a full sentence, and label
+  deletion re-points are user-scoped like retry and rule apply.
+- **acknowledgment marker parsing**: a raw unknown status containing a colon
+  can no longer be mistaken for the marker separator, so a real transition is
+  not silently treated as already acknowledged.
+
 ## v1.25.0
 
 ### Added

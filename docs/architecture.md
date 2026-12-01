@@ -133,7 +133,9 @@ flowchart LR
 
 Route handlers never await DB calls (better-sqlite3 is synchronous); the only
 `await`s in handlers are for `params` (Next 16 promise convention), request
-bodies, and the LLM health proxy.
+bodies, and the LLM health proxy. Schema setup runs once per process in
+production on the first `getDb()`; development re-checks migrations on every
+`getDb()` so a hot reload picks up new columns without a restart.
 
 ## Stack summary
 
@@ -179,11 +181,22 @@ These hold everywhere in the codebase and are the backbone of the test suite:
 - `transactions` carries 7 indexes for the hot paths: dedupe uniqueness,
   account+booking date, booking date, label status (worker claim scan), batch
   id, category, payee ([lib/db/schema.ts](../lib/db/schema.ts)).
-- `GET /api/transactions` caps `pageSize` at 100; imports history is limited
-  to the latest 50 batches.
+- `import_batches` carries a `status` index for startup recovery plus
+  `(user_id, created_at, id)` / `(user_id, updated_at, id)` for the ordered
+  user-scoped reads — the 5 s history and the terminal bootstrap window — and
+  a partial `(user_id, created_at, id) WHERE status IN
+('parsing','importing','labeling')` for the active pick. The partial index
+  is user-scoped and already ordered, so even the oldest stuck `labeling`
+  row is one range scan with no temp B-tree (`tests/import-indexes.test.ts`
+  checks the active pick's plan with and without `ANALYZE`).
+- `GET /api/transactions` caps `pageSize` at 100; imports history returns the
+  latest 50 batches plus up to 50 oldest and 50 newest active batches (the active merge keeps an old
+  stuck run reachable even beyond the 50-row window).
 - Import progress counters are computed live per read
   (`COUNT(*) FILTER (WHERE …)`), avoiding stored-counter drift
-  ([ADR-0019](adr/adr-0019-live-batch-counters.md)).
+  ([ADR-0019](adr/adr-0019-live-batch-counters.md)); the page-load bootstrap
+  and the history window decorate their whole result with one grouped query
+  instead of N+1 reads.
 - Prediction training is CPU-only and dependency-free: a Tweedie daily GLM
   plus a baseline bake-off. On the reference machine, 1,394 days of history
   train in roughly 0.1 s per scope; the scheduler yields between scopes so

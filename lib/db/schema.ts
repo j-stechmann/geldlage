@@ -11,9 +11,15 @@ import { sql } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 import { DEFAULT_THREAD_TITLE } from "@/lib/agent/constants"
 import { PLAN_STATUSES, type PlanStatus } from "@/lib/contracts/planning"
+import { ACTIVE_IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 /** SQL literal list for the status CHECK, derived from the vocabulary. */
 export const PLAN_STATUS_SQL = PLAN_STATUSES.map((s) => `'${s}'`).join(", ")
+
+/** SQL literal list for the partial active-import index predicate. */
+export const ACTIVE_IMPORT_STATUS_SQL = ACTIVE_IMPORT_STATUSES.map(
+  (s) => `'${s}'`
+).join(", ")
 
 export const users = sqliteTable(
   "users",
@@ -57,7 +63,7 @@ export const importBatches = sqliteTable(
       .notNull()
       .references(() => users.id),
     accountId: integer("account_id").references(() => accounts.id),
-    /** parsing | importing | labeling | completed | failed */
+    /** One of `IMPORT_STATUSES` (lib/contracts/imports.ts). */
     status: text("status").notNull().default("parsing"),
     error: text("error"),
     snapshotDate: text("snapshot_date"),
@@ -77,7 +83,19 @@ export const importBatches = sqliteTable(
       .$defaultFn(() => new Date().toISOString()),
     completedAt: text("completed_at"),
   },
-  (t) => [index("import_batches_status_idx").on(t.status)]
+  (t) => [
+    index("import_batches_status_idx").on(t.status),
+    // Ordered reads are user-scoped: the terminal window and the history
+    // table order by updated_at/created_at and are sort-free. The active pick
+    // gets its own partial index: it is user-scoped and already ordered, so a
+    // stuck active batch (even the oldest row) is one range scan with no sort,
+    // and the index stays small because terminal rows are excluded.
+    index("import_batches_user_created_id_idx").on(t.userId, t.createdAt, t.id),
+    index("import_batches_user_updated_id_idx").on(t.userId, t.updatedAt, t.id),
+    index("import_batches_user_active_created_id_idx")
+      .on(t.userId, t.createdAt, t.id)
+      .where(sql`status IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`),
+  ]
 )
 
 export const categories = sqliteTable(

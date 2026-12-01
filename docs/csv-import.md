@@ -69,6 +69,8 @@ stateDiagram-v2
   importing --> labeling: hasLabelableRows()
   importing --> completed: nothing to label
   labeling --> completed: completeDrainedBatches()
+  completed --> labeling: label deletion / rule apply / manual retry
+  failed --> labeling: manual retry (clears the failed error)
   failed --> [*]
 ```
 

@@ -11,9 +11,10 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 /**
- * Fire-and-forget: re-enqueue failed rows for the label worker.
- * Batches are not re-touched; the worker picks the rows up within a tick
- * and their batch counters self-heal (counters are computed on read).
+ * Fire-and-forget: re-enqueue failed rows for the label worker. A completed
+ * batch that owns revived rows is re-pointed to `labeling` (same bookkeeping
+ * as label deletion / rule apply), so the progress pill resumes and the
+ * worker completes the batch again; the counters are still computed live.
  */
 export async function POST(request: NextRequest) {
   const session = await requireSession(request)

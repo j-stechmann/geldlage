@@ -61,6 +61,8 @@ export interface MockResponse {
   contentType?: string
   /** Consumed by exactly one matching call (earlier entries win). */
   once?: boolean
+  /** Await before responding; keeps one request pending for race tests. */
+  gate?: Promise<unknown>
 }
 
 export function stubFetch(responses: MockResponse[]) {
@@ -84,6 +86,7 @@ export function stubFetch(responses: MockResponse[]) {
       }
       const match = remaining[matchIdx]
       if (match.once) remaining.splice(matchIdx, 1)
+      if (match.gate) await match.gate
       const status = match.status ?? 200
       const contentType =
         match.contentType ??
@@ -140,15 +143,9 @@ export function stubMatchMedia(matches = false) {
   )
 }
 
-/**
- * Node ≥26 defines a global localStorage getter stub on globalThis
- * (undefined unless --localstorage-file is passed), which makes vitest's
- * jsdom global-population drop jsdom's working storage — restore an
- * in-memory Web Storage for the tests that need it.
- */
-export function stubLocalStorage() {
+function webStorage(): Storage {
   const store = new Map<string, string>()
-  const storage: Storage = {
+  return {
     get length() {
       return store.size
     },
@@ -158,7 +155,24 @@ export function stubLocalStorage() {
     removeItem: (k) => void store.delete(k),
     setItem: (k, v) => void store.set(k, String(v)),
   }
+}
+
+/**
+ * Node ≥26 defines a global localStorage getter stub on globalThis
+ * (undefined unless --localstorage-file is passed), which makes vitest's
+ * jsdom global-population drop jsdom's working storage — restore an
+ * in-memory Web Storage for the tests that need it.
+ */
+export function stubLocalStorage() {
+  const storage = webStorage()
   vi.stubGlobal("localStorage", storage)
+  return storage
+}
+
+/** Fresh per-tab storage (the provider now writes both areas). */
+export function stubSessionStorage() {
+  const storage = webStorage()
+  vi.stubGlobal("sessionStorage", storage)
   return storage
 }
 

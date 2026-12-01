@@ -9,6 +9,7 @@ import {
   plannedTransactions,
   transactions,
 } from "@/lib/db/schema"
+import { IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 /**
  * The query DSL catalog (ADR-0034): the single whitelist that decides
@@ -133,11 +134,7 @@ export const queryTables: Record<string, QueryTableDef> = {
       id: col("text", importBatches.id),
       file_name: col("text", importBatches.fileName),
       account_id: col("integer", importBatches.accountId),
-      status: col(
-        "text",
-        importBatches.status,
-        "parsing|importing|labeling|completed|failed"
-      ),
+      status: col("text", importBatches.status, IMPORT_STATUSES.join("|")),
       error: col("text", importBatches.error),
       snapshot_date: col("text", importBatches.snapshotDate),
       snapshot_amount_cents: col(

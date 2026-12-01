@@ -11,7 +11,6 @@ import {
   requireSession,
   unauthorized,
 } from "@/lib/auth/guard"
-import { findUserById } from "@/lib/auth/users"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -21,12 +20,9 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024 // 25 MB
 export async function POST(request: NextRequest) {
   const session = await requireSession(request)
   if (!session) return unauthorized()
-  // The session JWT is stateless — a uid can dangle (DB wiped by the
-  // multi-user fresh-start migration, ADR-0032) while the cookie still
-  // verifies. Without this check the import job dies on the
-  // import_batches→users FK and polls 404 forever with zero trace. A 401
-  // sends apiFetch through a fresh OIDC round-trip, which re-provisions.
-  if (!findUserById(session.uid)) return unauthorized()
+  // requireSession rejects a dangling or recycled uid (ADR-0032) before any
+  // upload work; a 401 sends apiFetch through a fresh OIDC round-trip, which
+  // re-provisions the identity.
   const csrf = assertSameOrigin(request)
   if (csrf) return csrf
   try {
@@ -56,6 +52,14 @@ export async function POST(request: NextRequest) {
       account = peekAccount(content)
     } catch (err) {
       const status = err instanceof CsvParseError ? 400 : 500
+      // The client maps known parser messages to German and falls back to a
+      // generic sentence for the rest; keep the raw detail in the server log
+      // either way (the same contract as an unknown persisted job error).
+      if (err instanceof CsvParseError) {
+        console.warn("[api/imports] invalid CSV:", err.message)
+      } else {
+        console.error("[api/imports] inspect failed:", err)
+      }
       return NextResponse.json(
         {
           error:

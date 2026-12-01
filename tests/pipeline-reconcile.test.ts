@@ -133,6 +133,9 @@ describe("import fuzzy reconciliation stages", () => {
     expect(batch!.rowsUpdated).toBe(1)
     expect(batch!.rowsImported).toBe(0)
     expect(batch!.rowsDuplicate).toBe(0)
+    // The re-pointed update is a labelable row of this batch, so the stored
+    // counter matches what a later live recount / retry path would write.
+    expect(batch!.labelsTotal).toBe(1)
   })
 
   it("skip: pending incoming against booked DB row is not imported", () => {

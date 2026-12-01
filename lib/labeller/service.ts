@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm"
+import { monotonicCompletedAtSql } from "@/lib/import/epoch"
 import { getDb, type Db, type DbTx } from "@/lib/db"
 import { categories, importBatches, transactions } from "@/lib/db/schema"
 import type { LabelResult } from "@/lib/llm/client"
@@ -190,12 +191,13 @@ export function isValidLabelName(name: string): boolean {
  */
 export function completeDrainedBatches(maxAttempts: number): number {
   const db = getDb()
+  const now = new Date().toISOString()
   const done = db
     .update(importBatches)
     .set({
       status: "completed",
-      completedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      completedAt: monotonicCompletedAtSql(now),
+      updatedAt: monotonicCompletedAtSql(now),
     })
     .where(
       sql`
@@ -264,7 +266,8 @@ export function hasLabelableRows(batchId: string): boolean {
  */
 export function resetTransactionsForLabelDeletion(
   categoryId: number,
-  existingTx?: DbTx
+  existingTx?: DbTx,
+  userId?: number
 ): string[] {
   const db = getDb()
   const handle = existingTx ?? db
@@ -272,6 +275,7 @@ export function resetTransactionsForLabelDeletion(
     .select({
       id: transactions.id,
       batchId: transactions.batchId,
+      status: transactions.status,
     })
     .from(transactions)
     .where(eq(transactions.categoryId, categoryId))
@@ -289,7 +293,10 @@ export function resetTransactionsForLabelDeletion(
         })
         .where(eq(transactions.id, row.id))
         .run()
-      if (row.batchId) batchIds.add(row.batchId)
+      // Only booked rows are labelable; a label on a Nicht gebucht row must
+      // not re-point a completed batch into a labeling run the worker can
+      // drain immediately (which would emit a spurious second completion).
+      if (row.batchId && row.status === "Gebucht") batchIds.add(row.batchId)
     }
     if (batchIds.size > 0) {
       const now = new Date().toISOString()
@@ -297,12 +304,17 @@ export function resetTransactionsForLabelDeletion(
         .set({
           status: "labeling",
           labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
           updatedAt: now,
         })
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            eq(importBatches.status, "completed")
+            eq(importBatches.status, "completed"),
+            // Defense in depth: the reset rows are FK-driven, but only the
+            // acting user's batches may be re-pointed by this mutation.
+            userId === undefined ? undefined : eq(importBatches.userId, userId)
           )
         )
         .run()
@@ -394,7 +406,7 @@ export function applyRuleToTransactions(
     const label = tx
       .select({ id: categories.id, userId: categories.userId })
       .from(categories)
-      .where(eq(categories.id, labelId))
+      .where(and(eq(categories.id, labelId), eq(categories.userId, userId)))
       .get()
     if (!label) {
       labelMissing = true
@@ -428,12 +440,17 @@ export function applyRuleToTransactions(
         .set({
           status: "labeling",
           labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
           updatedAt: now,
         })
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            eq(importBatches.status, "completed")
+            eq(importBatches.status, "completed"),
+            // Defense in depth: the matched rows are user-scoped, but do not
+            // re-point a batch that (via corrupt data) belongs to someone else.
+            eq(importBatches.userId, userId)
           )
         )
         .run()

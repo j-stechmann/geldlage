@@ -1,10 +1,18 @@
-import { describe, it, expect, afterAll } from "vitest"
+import { describe, it, expect, afterAll, vi } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import Database from "better-sqlite3"
 import * as schema from "@/lib/db/schema"
-import { getDb, resetDefaultDbForTest, type Db } from "@/lib/db"
+import {
+  createTestDb,
+  ensureSchema,
+  getDb,
+  resetDefaultDbForTest,
+  resetTestDbForTest,
+  setTestDb,
+  type Db,
+} from "@/lib/db"
 import { resetConfigCache } from "@/lib/config"
 import { seedUser } from "./helpers"
 import { resolveAndUseCategory } from "@/lib/labeller/service"
@@ -517,6 +525,46 @@ describe("file DB migration: old (iban, name_key) label_rules shape", () => {
     } finally {
       raw.close()
     }
+  })
+
+  it("ensureSchema still initializes an injected test handle", () => {
+    const testDb = createTestDb()
+    setTestDb(testDb)
+    try {
+      testDb.run("DROP TABLE chat_messages")
+      ensureSchema()
+      expect(
+        testDb
+          .all<{ name: string }>(
+            `SELECT name FROM sqlite_master WHERE type = 'table'`
+          )
+          .map((row) => row.name)
+      ).toContain("chat_messages")
+    } finally {
+      testDb.$client.close()
+      resetTestDbForTest()
+    }
+  })
+
+  it("runs the production migration only once per process", () => {
+    tmpDir = makeTmpDir("geldlage-production-migrate-once-")
+    const dbPath = path.join(tmpDir, "geldlage.db")
+
+    withFileDbPath(dbPath, () => {
+      vi.stubEnv("NODE_ENV", "production")
+      try {
+        db = getDb()
+        // The first getDb() created+migrated the handle and set the process
+        // flag; the next request must not repeat the (legacy-user scanning)
+        // migration.
+        const run = vi.spyOn(db!, "run")
+        db = getDb()
+        expect(run).not.toHaveBeenCalled()
+        vi.restoreAllMocks()
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
   })
 
   it("fresh (empty) file DB still creates the full schema via getDb()", () => {

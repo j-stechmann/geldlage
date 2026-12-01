@@ -25,7 +25,8 @@ vs. common knowledge — the vendored docs under
 
 Provider nesting (`components/providers.tsx`): ThemeProvider →
 QueryClientProvider → TooltipProvider → ActiveImportProvider →
-DragDropProvider → children + ImportProgressPill + Toaster. The agent panel
+DragDropProvider → children + AppOverlays (ImportProgressPill + Toaster,
+repositioned under the mobile agent dock). The agent panel
 ([ADR-0033](adr/adr-0033-agent-panel-tool-loop.md)) deliberately adds **no
 provider**: its open/width state lives in a module-level
 `useSyncExternalStore` store (see below).
@@ -132,7 +133,8 @@ deliberately conservative; only a few things poll:
 | `["label-rules", labelId]`           | rules per label             | —                                                                                                    |
 | `["label-rules", ruleId, "matches"]` | rule match preview          | live: refetched by invalidation while the dialog is open                                             |
 | `["imports"]`                        | import history              | 5 s                                                                                                  |
-| `["import", batchId]`                | active batch status         | **1 s, only while non-terminal**                                                                     |
+| `["import-current"]`                 | active + recent outcomes    | once on full page load                                                                               |
+| `["import", batchId]`                | active batch status         | **1 s, only while non-terminal** (backs off exponentially to 30 s after consecutive fetch failures)  |
 | `["llm-health"]`                     | LLM reachability            | 30 s                                                                                                 |
 | `["plans"]` / `["plans", params]`    | full list / paged plan list | —                                                                                                    |
 | `["plan-occurrences", params]`       | expanded occurrences        | — (fetched per visible calendar range)                                                               |
@@ -147,8 +149,9 @@ deliberately conservative; only a few things poll:
 - **Invalidation fan-out**: the labels page has a shared `invalidateAll()`
   hitting `labels`, `label-rules`, `transactions`, `analytics`, `categories`
   after any label/rule mutation; import completion invalidates
-  `analytics`/`transactions`/`categories`/`labels`/`prediction`; label mutations
-  and plan mutations also invalidate `prediction`; retry invalidates
+  `analytics`/`transactions`/`categories`/`labels`/`prediction`/`imports`
+  (the last one refreshes the history row and its restore control immediately);
+  label mutations and plan mutations also invalidate `prediction`; retry invalidates
   `imports`/`import`/`transactions`/`analytics`/`categories`. Mutations are
   plain `fetch` calls in event handlers (no `useMutation`), each branch with
   its own toast.
@@ -261,7 +264,12 @@ makes it discoverable.
 Dropzone (file picker + per-page drop), the active import card (stage,
 two progress bars: rows `(imported+duplicate+updated)/total` and labels
 `(done+failed)/total`), and history with a retry-labeling button for
-exhausted rows.
+exhausted rows. Retrying re-points owning completed or failed batches to
+`labeling` (same as label deletion/rule apply; a failed batch's stale error is
+cleared), so an already-observed pill resumes and the batch completes again
+instead of leaving a stale terminal summary behind. A batch this tab never
+mounted has no per-batch query to invalidate; its history row offers
+"Fortschritt anzeigen".
 
 **Drag-and-drop** works globally: `components/drag-drop-provider.tsx` listens
 on window-level `dragenter/dragover/dragleave/drop` with a drag counter (to
@@ -367,12 +375,215 @@ account filter blanks the overlay until the differently scoped read lands.
 
 ## Import lifecycle components
 
-| Component                               | Role                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------- |
-| `components/drag-drop-provider.tsx`     | window-level drop overlay + upload                                                 |
-| `components/active-import-provider.tsx` | tracks the newest batch, 1 s polling while non-terminal, completion fan-out        |
-| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible when terminal |
-| `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                  |
+| Component                               | Role                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `components/drag-drop-provider.tsx`     | window-level drop overlay + upload                                                                                        |
+| `components/active-import-provider.tsx` | discovers the newest active batch on load, 1 s polling while non-terminal, one-time terminal feedback, completion fan-out |
+| `components/import-progress-pill.tsx`   | fixed bottom-center pill with stage + two progress bars, dismissible                                                      |
+| `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                                                         |
+
+**Restoring after a reload**: on every full page load the provider asks
+`/api/imports/current` for the session user's newest active batch and up to ten
+completed/failed outcomes finalized (`updatedAt`) in the last 24 hours (older
+outcomes stay in the import history, which returns the latest 50 rows plus
+up to 50 oldest and 50 newest active batches). Only the newest active batch
+is restored when several coexist (a new upload may run while an older
+`labeling` batch drains); the older run's outcome still lands on a later full
+load while it is inside the window, and its history row's "Fortschritt
+anzeigen" control stays reachable even when it is older than those 50 rows. An
+active batch is shown immediately
+through the `["import", id]` query placeholder and the 1 Hz poll resumes, so a
+reload or freshly opened tab re-shows the pill (a stuck `labeling` batch keeps
+doing so until the worker drains it or the pill is dismissed). A locally
+started batch whose row is still loading shows a dismissible loading pill; a
+history restore instead hands its row to `showBatch` as placeholder
+data, so the pill is immediately usable and a dismissal records the run's real
+`completedAt` epoch. A discovered row that 404s drops out of the active state
+instead of leaving an invisible pill (and toast offset) behind.
+On a browser that
+already has an acknowledgment store, every outcome it has not acknowledged is
+announced once, oldest first, with the completion/failure toast (a completed
+batch whose missing-category summary is non-empty uses a warning toast, not a
+green success) — including an older failure that predates a newer running
+import. Toasts for
+outcomes older than a minute carry the outcome's relative age (e.g.
+`· vor 2 Std.`), whether they came from the bootstrap or a poll that resumed
+later, so a stale outcome is not mistaken for a live one. A first visit in a
+fresh browser instead silently acknowledges the history and only surfaces the
+newest outcome when it is actionable: a failure, or a completion whose
+missing-category summary is non-empty (that one uses the warning toast), so
+opening the app on a new device does not replay a stack of stale "Import
+abgeschlossen" toasts or an old failure that a later success superseded
+([ADR-0039](adr/adr-0039-import-progress-restore.md)). The suppression never
+swallows a batch this tab is already observing (a local upload whose 202
+arrived before the bootstrap response, or the discovered active batch): that
+terminal is live news and is announced even on a first visit.
+
+For a terminal batch, the shared "ohne Kategorie" summary appears in the
+completed/failed pill, the active card, the history row and the
+completion/failure toast. It is computed as `labelsTotal − labelsDone`, i.e.
+failed **and** exhausted-pending rows, and appends the failed share whenever
+it is non-zero: a batch with 7 done, 1 failed and 2 exhausted-pending rows
+reads "3 Zeilen ohne Kategorie, davon 1 fehlgeschlagen" everywhere it is shown
+(and "1 Zeile ohne Kategorie" in the singular).
+
+Failed batches translate the known persisted parser/job/upload messages
+(restart sentinel, missing preamble/column, invalid row, unassignable account,
+empty/oversized upload, internal error) to German in `lib/import/format.ts`;
+an unrecognized technical message falls back to a generic German sentence
+(the detail stays in the server log). Terminal pill/card summaries also append
+the outcome's relative age; the history timestamp is labeled "Erstellt" and a
+terminal row shows a neutral "Ende <time>", so neither is mistaken for the
+other (a failed row's red badge and error line carry the outcome).
+
+Outcomes are recorded in `localStorage` under a per-identity key
+(`geldlage.import.acknowledged.<storageId>`) as
+`{version: 1, savedAt, batches, ackedAt}`, where `batches` maps each batch id
+to its status + `updatedAt` and `ackedAt` records when this browser last
+acknowledged it (the persistence and merge rules live in
+`lib/import/browser-store.ts`, not in the provider).
+`<storageId>` is an opaque hash of the OIDC issuer + subject returned by the
+bootstrap endpoint, not `users.id`: the numeric key is an `AUTOINCREMENT`
+value that can be
+recycled after a fresh-start DB wipe. The namespace derives from the
+configured OIDC issuer, so changing `OIDC_ISSUER_URL` intentionally starts a
+fresh browser namespace (acks/dismissals reset once). Writes are best-effort
+read-merge-write and keep the newer marker when two tabs advanced the same
+batch, so another tab's acknowledgments are not overwritten. If
+`localStorage` is unavailable (or a quota-blocked write leaves a stale copy),
+the same data falls back to `sessionStorage`; both copies carry a `savedAt`
+timestamp (diagnostic only — reads union both copies).
+Acknowledgment reads merge both copies (newest marker and newest action time
+per batch, keeping the 25 most recently acknowledged), so a quota-blocked
+copy cannot hide a marker the other one has. Trimming by action time, plus
+touching every already-acknowledged outcome the bootstrap still returns,
+prevents a marker-time trim from evicting a just-acknowledged older outcome
+and replaying it on every load. A legacy copy without `ackedAt` ranks below
+every real acknowledgment (relative legacy order still follows outcome time),
+so a server clock ahead of the client cannot evict a fresh acknowledgment. Dismissal reads union both valid copies by batch id (highest
+completion epoch) exactly like writes and explicit removals, so an entry that
+exists only in the quota-frozen copy is not dropped and a corrupt or
+unknown-version copy is ignored; the per-id tombstone/`entryAt` filter
+suppresses removed entries. The union is trimmed to the 50 newest completion
+epochs. A copy that cannot be written keeps the stale entry until it can be.
+Keeping one marker per batch (rather than a single slot) means
+acknowledging an older batch later cannot clobber a newer batch's marker and
+replay its toast. The stores are bounded: the newest 25 acknowledgments and
+the newest 50 persisted dismissals are kept, so an extremely long-lived
+browser can replay an outcome or resurface a dismissal older than those caps.
+Reads treat a marker at the same or a newer timestamp as covering an older
+snapshot, except that a different status at the same millisecond is a real
+transition (so a post-completion failure is not hidden), and a same-timestamp
+merge prefers the failure marker; only a higher dismissal epoch is a new run.
+An explicit "Fortschritt anzeigen" clears the entry for both tabs when both
+copies are writable.
+A show also writes a per-id tombstone to
+`geldlage.import.dismissed-removed.<storageId>` (`{version: 1, savedAt, ids}`,
+where `ids` maps batch id to removal time and the newest 50 are kept), so a
+copy that never accepted the removal cannot resurrect the
+entry on a later union while that tombstone remains readable in either copy;
+the writer re-reads both copies first and carries only the tombstone it
+intentionally adds or clears, so a concurrent show's clear is not undone by a
+stale snapshot. The dismissal store additionally keeps a per-id
+`entryAt` write time, so a later explicit dismissal wins over a show that was
+queued before it and flushed afterwards. A never-completed dismissal keeps one
+reserved slot so it cannot be evicted by a pile of completed runs.
+
+Deleting a label or applying a label rule re-points owning completed batches
+to `labeling`; the labels page invalidates the `["import"]`/`["imports"]`
+queries, so an already-observed terminal pill that had stopped polling resumes
+in the current tab and the next completion announces as a re-categorization
+("Kategorisierung abgeschlossen" without the original import counts) instead
+of only after a reload. A terminal batch the tab never mounted has no
+per-batch query to resume; its history row's "Fortschritt anzeigen" control
+restores it.
+
+Dismissing the pill hides only that batch, not a different discovered import
+that is still running. The active control is a minimize (minus) button, not a
+cancel X, and hiding it confirms "Import läuft weiter" so a touch user who
+never sees the title is not misled; a terminal/unknown hint keeps the X. The imports
+history row for an active batch that is not already visible offers
+**"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
+in-memory one), moves keyboard focus to the restored pill, and brings it back. An
+active batch's dismissal is persisted per identity
+(`geldlage.import.dismissed.<storageId>`, `{version: 1, savedAt, entries, entryAt}`) as
+the batch id plus its `completedAt` completion epoch. Stage transitions do not
+change that epoch, so a dismissal survives
+reloads while the same run (including the re-point that follows a completion)
+continues; when the run completes again the epoch advances, so a later
+re-pointed run shows after a reload (the in-memory hide still applies in the
+current tab). If the user dismissed the re-pointed run itself, it
+stays hidden until that run completes again; a cross-tab write keeps the higher
+`completedAt` epoch, so a stale tab cannot resurrect a run another tab
+dismissed. The provider listens for `storage` events on the import keys and
+re-reads the persisted stores, so another tab's dismissal or "Fortschritt
+anzeigen" applies to a visible pill immediately rather than on the next
+unrelated render (a terminal poll returning identical data does not render).
+A deliberate in-memory show/dismiss in this tab still wins for the rest of the
+tab session, as described above, so a conflicting earlier local action is not
+overridden. Dismissals of terminal cards are
+session-only: a terminal batch is never restored as an active card, and a
+terminal dismissal is not persisted, so a later re-point is visible after a
+reload. Within the current tab the in-memory dismissal still hides the batch,
+including a re-point, as it does for any dismissal. Dismissing does **not** stop
+observation — the discovered poll continues underneath (while the tab is
+visible) so the eventual completion/failure toast still fires; for a batch
+stuck in `labeling` that means one 1 Hz request until the worker drains it or
+the tab closes. Only the known active stages (`parsing`/`importing`/`labeling`)
+poll at 1 Hz; an unknown persisted status stops the loop, shows a German
+"Unbekannter Status (raw)" badge with an unsupported-version hint, and keeps
+the raw value in the history row (the history hint is reachable after a reload
+even when the unknown row is not restored as active). Up to 25 locally started
+batches stay observed for the rest of the tab session even after a newer local
+import replaces them (the oldest is evicted; single-flight bounds import jobs,
+not a lagging labeling backlog, so the cap is a deliberate response/request
+bound). A discovered batch that
+finishes while a local batch currently owns the pill is toasted and its
+terminal card is suppressed; if the local pill was already dismissed, the
+discovered batch is the visible pill and its terminal summary stays until the
+user dismisses it.
+
+**Accessibility/layering**: the pill is a labeled, focusable
+(`tabIndex={-1}`) `region` with a visually hidden polite status that announces
+the filename + stage on discovery and on active-stage changes (never on the
+1 Hz counters; the effect only writes when the text actually changes.
+Terminal outcomes are toast-only so they are not announced twice — unless
+another tab already acknowledged the toast, in which case the visible terminal
+card is announced once here, including its missing-category/error detail).
+Both progress bars have
+accessible names, the dismiss control is
+labeled (an active batch's label includes "Import läuft weiter") and is 32px
+instead of the old 24px target. Each history-row restore button names the
+batch file it re-opens, focuses the restored pill, and hiding the pill moves
+focus to that restore control when the imports row is on screen, otherwise to
+the control that had keyboard focus before the pill was entered, and only as a
+last resort to the `<main>` landmark (the dismiss control never strands focus
+on `<body>` or jumps a keyboard user back to the top), and never steals focus
+from a control or page area the user deliberately moved to. The loading pill
+keeps focus on its replacement dismiss control when the row arrives only if
+the user had not deliberately blurred; a successful history retry focuses the
+stable "Import-Verlauf" heading only when the retry button still owned focus
+(or its unmount lost focus). The same handoff runs when a cross-tab dismissal,
+a vanished row, or the full-screen mobile dock opening unmounts the pill while
+it owns focus: an open mobile dock's close control is preferred (so focus never
+lands behind the overlay), then the history restore control, then the
+pre-pill control, then `<main>`.
+The pill sits
+at `z-30` — below dialogs/sheets, above page content — and is not rendered at
+all while the full-screen mobile agent dock (`z-50`) is open, so its controls
+cannot remain focusable behind that overlay. On desktop it centers over the
+page column, not
+the viewport: the dock publishes its rendered width as `--agent-dock-width`
+and the pill subtracts it (and caps its own width) so it cannot cover the chat
+composer. The pill publishes its measured height as `--import-pill-height`;
+the toast stack lifts by that height plus a gap and `<main>` reserves the same
+bottom space, so a wrapped, zoomed or error-heavy pill does not cover the last
+row or have a toast overlap its summary. The bottom-right toast stack also
+subtracts the dock width and caps its 356px width to the remaining page
+column, so it stays over the page instead of covering the composer or running
+off-screen; while the full-screen mobile dock is open it moves to the
+top-center below the dock header/close control instead of covering the
+composer. Sonner's own container is labeled "Benachrichtigungen".
 
 ## Header nav & session chip
 
