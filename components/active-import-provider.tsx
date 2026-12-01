@@ -167,14 +167,16 @@ function isDismissedByEntry(
   return entry.at === null || updatedAt <= entry.at
 }
 
-function writeDismissed(userId: number, ids: ReadonlySet<string>) {
+function writeDismissed(userId: number, newlyDismissed: Iterable<string>) {
   const merged = new Map<string, DismissedEntry>()
   for (const entry of readDismissed(userId) ?? []) {
     merged.set(entry.id, entry)
   }
   const at = new Date().toISOString()
-  for (const id of ids) {
-    // Re-insert so trim keeps the most recently dismissed ids.
+  for (const id of newlyDismissed) {
+    // Re-insert so trim keeps the most recently dismissed ids. Only ids
+    // dismissed by this call get a fresh `at`; older entries keep theirs so
+    // dismissing another batch cannot hide a newer run of an earlier one.
     merged.delete(id)
     merged.set(id, { id, at })
   }
@@ -362,17 +364,17 @@ export function ActiveImportProvider({
 
   const dismissBatches = React.useCallback((ids: Array<string | null>) => {
     const next = new Set(dismissedIdsRef.current)
-    let changed = false
+    const added: string[] = []
     for (const id of ids) {
       if (id === null || next.has(id)) continue
       next.add(id)
-      changed = true
+      added.push(id)
     }
-    if (!changed) return
+    if (added.length === 0) return
     dismissedIdsRef.current = next
     setDismissedBatchIds(next)
     const userId = userIdRef.current
-    if (userId !== null) writeDismissed(userId, next)
+    if (userId !== null) writeDismissed(userId, added)
   }, [])
 
   const {

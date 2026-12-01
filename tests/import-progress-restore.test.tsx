@@ -934,6 +934,88 @@ describe("import progress discovery", () => {
     expect(storedAcks(ACK_KEY_1)).toEqual({ batches: {} })
   })
 
+  it("keeps an earlier dismissal timestamp when a later batch is dismissed", async () => {
+    const success = vi.spyOn(toast, "success")
+    const first = batch({
+      id: "batch-1",
+      fileName: "first.csv",
+      status: "completed",
+    })
+    const second = batch({
+      id: "batch-2",
+      fileName: "second.csv",
+      status: "completed",
+    })
+
+    function Controls() {
+      const { startPolling, clearActive } = useActiveImport()
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => startPolling(first.id) },
+          "start-1"
+        ),
+        createElement(
+          "button",
+          { onClick: () => startPolling(second.id) },
+          "start-2"
+        ),
+        createElement("button", { onClick: clearActive }, "dismiss")
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: `/api/imports/${first.id}`, json: first },
+      { url: `/api/imports/${second.id}`, json: second },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Controls),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() => expect(storedAcks()).toEqual({ batches: {} }))
+    fireEvent.click(screen.getByText("start-1"))
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText("dismiss"))
+
+    const readEntries = () =>
+      JSON.parse(localStorage.getItem(DISMISSED_KEY_1) ?? "[]") as Array<{
+        id: string
+        at: string
+      }>
+    await waitFor(() =>
+      expect(readEntries().find((entry) => entry.id === first.id)?.at).toEqual(
+        expect.any(String)
+      )
+    )
+    const firstDismissedAt = readEntries().find(
+      (entry) => entry.id === first.id
+    )?.at
+
+    // Force a different millisecond so a re-stamp would be observable.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    fireEvent.click(screen.getByText("start-2"))
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByText("dismiss"))
+
+    await waitFor(() =>
+      expect(readEntries().find((entry) => entry.id === second.id)?.at).toEqual(
+        expect.any(String)
+      )
+    )
+    expect(readEntries().find((entry) => entry.id === first.id)?.at).toBe(
+      firstDismissedAt
+    )
+  })
+
   it("persists a dismissal recorded before discovery resolves", async () => {
     const active = batch({ id: "local", fileName: "local.csv" })
 

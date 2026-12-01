@@ -400,9 +400,10 @@ clobber a newer batch's marker and replay its toast. Dismissing the pill hides
 only that batch, not a different discovered import that is still running, and
 the dismissal is persisted per user (`geldlage.import.dismissed.<userId>`) as
 batch id + dismissal time, so a stuck restored batch can be hidden across
-reloads but a later run with a newer `updatedAt` shows again; its discovered
-poll continues underneath, so its eventual completion/failure toast still
-fires.
+reloads but a later run with a newer `updatedAt` shows again on the next load
+(the in-memory dismissal still hides it for the current tab session); its
+discovered poll continues underneath, so its eventual completion/failure
+toast still fires.
 
 ## Header nav & session chip
 
