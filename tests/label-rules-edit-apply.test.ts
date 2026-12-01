@@ -507,6 +507,81 @@ describe("POST /api/label-rules/[id]/apply", () => {
     expect(getBatch("foreign-batch")!.labelsTotal).toBe(0)
   })
 
+  it("does not apply a rule whose label belongs to another user", async () => {
+    const otherUser = db
+      .insert(users)
+      .values({
+        issuer: "https://issuer.example.com",
+        subject: "foreign-label-user",
+        name: "Other",
+        email: "foreign-label@example.com",
+      })
+      .returning()
+      .get().id
+    const foreignLabel = db
+      .insert(categories)
+      .values({
+        userId: otherUser,
+        name: "Fremd",
+        nameKey: "fremd",
+        language: "de",
+        origin: "manual",
+      })
+      .returning()
+      .get().id
+    const foreignAccount = db
+      .insert(accounts)
+      .values({
+        userId: otherUser,
+        iban: "DE02120300000000202054",
+        name: "Other",
+      })
+      .returning()
+      .get().id
+    // Corrupt rule ownership: the caller owns the rule row, but it points at
+    // another identity's label and the triples match that identity's rows.
+    const ruleId = db
+      .insert(labelRules)
+      .values({
+        userId,
+        labelId: foreignLabel,
+        payer: PAYER,
+        payee: PAYEE,
+        counterpartyIban: ACC_IBAN,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .returning()
+      .get().id
+    const foreignTx = `tx-${crypto.randomUUID()}`
+    db.insert(transactions)
+      .values({
+        id: foreignTx,
+        userId: otherUser,
+        accountId: foreignAccount,
+        batchId: null,
+        bookingDate: "2026-02-03",
+        status: "Gebucht",
+        payer: PAYER,
+        payee: PAYEE,
+        counterpartyIban: ACC_IBAN,
+        type: "Ausgang",
+        amountCents: -100,
+        sourceHash: `hash-${foreignTx}`,
+        labelStatus: "labeled",
+        labelAttempts: 1,
+      })
+      .run()
+
+    const out = await applyRule(
+      await plainReq(`http://x/api/label-rules/${ruleId}/apply`, "POST"),
+      ruleParams(ruleId)
+    )
+    expect(out.status).toBe(404)
+    expect(getTx(foreignTx)!.categoryId).toBeNull()
+    expect(getTx(foreignTx)!.labelStatus).toBe("labeled")
+  })
+
   it("leaves failed and parsing batches untouched but rows claimable", async () => {
     const labelId = seedLabel("Miete")
     const ruleId = seedRule(labelId)
