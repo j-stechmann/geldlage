@@ -6,20 +6,16 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useActiveImport } from "@/components/active-import-provider"
 import { duplicateLabel } from "@/lib/import/format"
-
-const STAGE_LABELS: Record<string, string> = {
-  parsing: "CSV wird gelesen…",
-  importing: "Transaktionen werden gespeichert…",
-  labeling: "Kategorien werden ermittelt…",
-  completed: "Import abgeschlossen",
-  failed: "Import fehlgeschlagen",
-}
+import {
+  IMPORT_STAGE_LABELS,
+  isTerminalImportStatus,
+} from "@/lib/import/status"
 
 export function ImportProgressPill() {
   const { batch, clearActive } = useActiveImport()
   if (!batch) return null
 
-  const terminal = batch.status === "completed" || batch.status === "failed"
+  const terminal = isTerminalImportStatus(batch.status)
   const labelProgress =
     batch.labelsTotal > 0
       ? Math.round(
@@ -53,7 +49,7 @@ export function ImportProgressPill() {
                   : "default"
             }
           >
-            {STAGE_LABELS[batch.status] ?? batch.status}
+            {IMPORT_STAGE_LABELS[batch.status]}
           </Badge>
           <Button
             variant="ghost"

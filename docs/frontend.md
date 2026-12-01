@@ -376,8 +376,9 @@ account filter blanks the overlay until the differently scoped read lands.
 | `components/labeller-health-badge.tsx`  | header badge polling `/api/llm/health` every 30 s                                                                         |
 
 **Restoring after a reload**: on every full page load the provider asks
-`/api/imports/current` for the session user's newest active batch and the ten
-most recent terminal batches. An active batch is shown immediately through the
+`/api/imports/current` for the session user's newest active batch and up to ten
+terminal batches from the last 24 hours (older outcomes stay in the history).
+An active batch is shown immediately through the
 `["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
 freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
 until the worker drains it or the user dismisses it). On a browser that
@@ -403,7 +404,10 @@ batch id + dismissal time, so a stuck restored batch can be hidden across
 reloads but a later run with a newer `updatedAt` shows again on the next load
 (the in-memory dismissal still hides it for the current tab session); its
 discovered poll continues underneath, so its eventual completion/failure
-toast still fires.
+toast still fires. Locally started batches stay observed for the rest of the
+tab session even after a newer local import replaces them, and a discovered
+batch that finishes while a local batch owns the pill is toasted without
+resurrecting its terminal card afterwards.
 
 ## Header nav & session chip
 

@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server"
-import { and, desc, eq, inArray } from "drizzle-orm"
+import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { getDb } from "@/lib/db"
 import { importBatches } from "@/lib/db/schema"
 import { withLabelCounters } from "@/lib/import/counters"
+import {
+  ACTIVE_IMPORT_STATUSES,
+  TERMINAL_IMPORT_STATUSES,
+} from "@/lib/import/status"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-const ACTIVE_STATUSES = ["parsing", "importing", "labeling"]
-const TERMINAL_STATUSES = ["completed", "failed"]
 /** How many recent terminal outcomes a page load may replay. */
 const RECENT_TERMINAL_LIMIT = 10
+/** Ignore stale terminal outcomes; they belong in the history, not a toast. */
+const RECENT_TERMINAL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 /**
  * Full-page-load bootstrap for the import progress UI: the newest active
@@ -37,7 +41,7 @@ export async function GET(request: NextRequest) {
       .where(
         and(
           eq(importBatches.userId, session.uid),
-          inArray(importBatches.status, ACTIVE_STATUSES)
+          inArray(importBatches.status, [...ACTIVE_IMPORT_STATUSES])
         )
       )
       .orderBy(desc(importBatches.createdAt))
@@ -46,13 +50,18 @@ export async function GET(request: NextRequest) {
 
   // `updatedAt` is when the outcome became final (nothing bumps a terminal
   // row afterwards), so this window is the most recent outcomes, newest first.
+  // Older outcomes are history, not "landed while the page was away" news.
+  const terminalCutoff = new Date(
+    Date.now() - RECENT_TERMINAL_MAX_AGE_MS
+  ).toISOString()
   const terminals = db
     .select()
     .from(importBatches)
     .where(
       and(
         eq(importBatches.userId, session.uid),
-        inArray(importBatches.status, TERMINAL_STATUSES)
+        inArray(importBatches.status, [...TERMINAL_IMPORT_STATUSES]),
+        gte(importBatches.updatedAt, terminalCutoff)
       )
     )
     .orderBy(desc(importBatches.updatedAt))

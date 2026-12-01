@@ -18,11 +18,16 @@ import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
 import { duplicateLabel } from "@/lib/import/format"
+import {
+  IMPORT_HISTORY_STATUS_LABELS,
+  isTerminalImportStatus,
+  type ImportStatus,
+} from "@/lib/import/status"
 
 interface BatchRow {
   id: string
   fileName: string
-  status: string
+  status: ImportStatus
   error: string | null
   rowsTotal: number
   rowsImported: number
@@ -32,14 +37,6 @@ interface BatchRow {
   labelsDone: number
   labelsFailed: number
   createdAt: string
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  parsing: "Wird gelesen",
-  importing: "Wird gespeichert",
-  labeling: "Kategorisierung",
-  completed: "Abgeschlossen",
-  failed: "Fehlgeschlagen",
 }
 
 function ImportDropzone() {
@@ -184,7 +181,7 @@ function ActiveImportCard() {
   const { batch, activeBatchId } = useActiveImport()
   if (!batch || !activeBatchId) return null
 
-  const terminal = batch.status === "completed" || batch.status === "failed"
+  const terminal = isTerminalImportStatus(batch.status)
   const labelProgress =
     batch.labelsTotal > 0
       ? Math.round(
@@ -214,7 +211,7 @@ function ActiveImportCard() {
                   : "default"
             }
           >
-            {STATUS_LABELS[batch.status] ?? batch.status}
+            {IMPORT_HISTORY_STATUS_LABELS[batch.status]}
           </Badge>
         </div>
         <CardDescription>
@@ -308,7 +305,7 @@ function HistoryTable() {
                         : "default"
                   }
                 >
-                  {STATUS_LABELS[b.status] ?? b.status}
+                  {IMPORT_HISTORY_STATUS_LABELS[b.status]}
                 </Badge>
               </div>
             ))}

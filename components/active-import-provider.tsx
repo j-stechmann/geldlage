@@ -1,16 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { apiFetch } from "@/lib/api-fetch"
 import { duplicateLabel, importErrorText } from "@/lib/import/format"
+import { isTerminalImportStatus, type ImportStatus } from "@/lib/import/status"
 
 export interface ImportBatchState {
   id: string
   fileName: string
-  status: "parsing" | "importing" | "labeling" | "completed" | "failed"
+  status: ImportStatus
   error: string | null
   rowsTotal: number
   rowsImported: number
@@ -318,26 +319,24 @@ function announceTerminalBatch(
   if (userId !== null) writeAckStore(userId, next)
 }
 
-function useImportBatch(
-  batchId: string | null,
+function importBatchQuery(
+  batchId: string,
   placeholder: ImportBatchState | undefined
 ) {
-  return useQuery<ImportBatchState | null>({
+  return {
     queryKey: ["import", batchId],
-    enabled: batchId !== null,
     // Show the discovery payload immediately; the query still refetches.
     placeholderData: () => placeholder,
     queryFn: async () => {
-      if (batchId === null) return null
       const res = await apiFetch(`/api/imports/${batchId}`)
       if (!res.ok) return null
       return (await res.json()) as ImportBatchState
     },
-    refetchInterval: (query) => {
+    refetchInterval: (query: { state: { data?: ImportBatchState | null } }) => {
       const status = query.state.data?.status
-      return status === "completed" || status === "failed" ? false : 1000
+      return status && isTerminalImportStatus(status) ? false : 1000
     },
-  })
+  }
 }
 
 /**
@@ -354,6 +353,9 @@ export function ActiveImportProvider({
   children: React.ReactNode
 }) {
   const [manualBatchId, setManualBatchId] = React.useState<string | null>(null)
+  const [observedManualIds, setObservedManualIds] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set())
   const [dismissedBatchIds, setDismissedBatchIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
@@ -484,34 +486,48 @@ export function ActiveImportProvider({
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 
-  // Keep polling the discovered batch even while a locally started batch owns
-  // the pill or the user dismissed it: labeling runs do not hold the import
-  // single-flight, so a local run B must not swallow A's completion, and a
-  // dismissed pill should still produce its completion/failure toast. Both
-  // observers share one cache entry when the ids match.
-  const { data: manualBatch } = useImportBatch(
-    manualBatchId,
-    discoveredActive?.id === manualBatchId ? discoveredActive : undefined
-  )
-  const { data: discoveredBatch } = useImportBatch(
-    discoveredActiveId,
-    discoveredActive?.id === discoveredActiveId ? discoveredActive : undefined
-  )
+  // Observe every locally started batch for the rest of this tab session, not
+  // just the one currently shown: a dismissed import B must still toast when
+  // C replaces it. The discovered batch is observed as long as discovery
+  // reports it, even after the pill was dismissed.
+  const observedIds = React.useMemo(() => {
+    const ids = new Set(observedManualIds)
+    if (discoveredActiveId !== null) ids.add(discoveredActiveId)
+    return [...ids]
+  }, [observedManualIds, discoveredActiveId])
+  const observedQueries = useQueries({
+    queries: observedIds.map((batchId) =>
+      importBatchQuery(
+        batchId,
+        batchId === discoveredActiveId
+          ? (discoveredActive ?? undefined)
+          : undefined
+      )
+    ),
+  })
+  const batchById = React.useMemo(() => {
+    const map = new Map<string, ImportBatchState | null>()
+    observedIds.forEach((batchId, index) => {
+      map.set(batchId, observedQueries[index]?.data ?? null)
+    })
+    return map
+  }, [observedIds, observedQueries])
   const batch =
     visibleManualId !== null
-      ? (manualBatch ?? null)
+      ? (batchById.get(visibleManualId) ?? null)
       : visibleDiscoveredId !== null
-        ? (discoveredBatch ?? null)
+        ? (batchById.get(visibleDiscoveredId) ?? null)
         : null
 
   const prevStatuses = React.useRef<Record<string, string>>({})
   React.useEffect(() => {
-    for (const observed of [manualBatch, discoveredBatch]) {
+    for (const batchId of observedIds) {
+      const observed = batchById.get(batchId)
       if (!observed) continue
       const previous = prevStatuses.current[observed.id]
       if (
         previous !== observed.status &&
-        (observed.status === "completed" || observed.status === "failed")
+        isTerminalImportStatus(observed.status)
       ) {
         announceTerminalBatch(
           observed,
@@ -519,40 +535,58 @@ export function ActiveImportProvider({
           ackStoreRef,
           userIdRef.current
         )
+        // A local batch is currently shown/known, so the discovered batch's
+        // terminal card must not pop back after the local pill is dismissed.
+        // The toast above still fires.
+        if (
+          observed.id === discoveredActiveId &&
+          manualBatchId !== null &&
+          manualBatchId !== observed.id
+        ) {
+          dismissBatches([observed.id])
+        }
       }
       prevStatuses.current[observed.id] = observed.status
     }
-  }, [manualBatch, discoveredBatch, queryClient])
+  }, [
+    batchById,
+    discoveredActiveId,
+    dismissBatches,
+    manualBatchId,
+    observedIds,
+    queryClient,
+  ])
 
   const startPolling = React.useCallback((batchId: string) => {
     setManualBatchId(batchId)
+    setObservedManualIds((prev) => {
+      if (prev.has(batchId)) return prev
+      const next = new Set(prev)
+      next.add(batchId)
+      return next
+    })
   }, [])
 
   const clearActive = React.useCallback(() => {
     // Hide exactly the batch being dismissed. A tab-wide flag would also hide
     // a different discovered import that is still running.
     const toDismiss = [activeBatchId]
-    // If the discovered batch already finished while a local batch owned the
-    // pill, do not resurrect its terminal card after the local one is closed.
+    // If discovery already saw the discovered batch finish while a local batch
+    // owned the pill, do not resurrect its terminal card. If it finishes later,
+    // the terminal effect below dismisses it then.
     if (manualBatchId !== null && discoveredActiveId !== null) {
-      const discovered = queryClient.getQueryData<ImportBatchState | null>([
-        "import",
-        discoveredActiveId,
-      ])
-      if (
-        discovered &&
-        (discovered.status === "completed" || discovered.status === "failed")
-      ) {
+      const discovered = batchById.get(discoveredActiveId)
+      if (discovered && isTerminalImportStatus(discovered.status)) {
         toDismiss.push(discoveredActiveId)
       }
     }
     dismissBatches(toDismiss)
   }, [
     activeBatchId,
+    batchById,
     discoveredActiveId,
     dismissBatches,
     manualBatchId,
-    queryClient,
   ])
 
   const value = React.useMemo(

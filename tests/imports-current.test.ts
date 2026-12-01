@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { NextRequest } from "next/server"
 import type { Db } from "@/lib/db"
 import { accounts, importBatches, transactions } from "@/lib/db/schema"
@@ -10,8 +10,14 @@ let userA: number
 let userB: number
 
 beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-02-01T23:30:00.000Z"))
   ;({ db, userId: userA } = setupTestDb())
   userB = seedUser(db, "user-2")
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 function seedBatch(
@@ -191,6 +197,18 @@ describe("GET /api/imports/current", () => {
       "created-earlier-finished-later",
       "created-later-finished-earlier",
     ])
+  })
+
+  it("omits terminal outcomes older than the recency window", async () => {
+    seedBatch(userA, "stale", "completed", "2026-01-30T10:00:00.000Z")
+    seedBatch(userA, "recent", "failed", "2026-02-01T10:00:00.000Z")
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.terminals.map((b: { id: string }) => b.id)).toEqual(["recent"])
   })
 
   it("limits the terminal window to the newest 10", async () => {
