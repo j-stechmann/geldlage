@@ -25,7 +25,8 @@ problem is discovery, not progress transport.
    live label counters from **one** grouped read; the endpoint runs on every
    full page load because the provider is mounted in the root layout. It
    returns no cutoff for active batches: a stuck `labeling` batch must still
-   restore.
+   restore when it is the newest active one (older active runs use the
+   history restore control described below).
    The response shape lives in `lib/contracts/imports.ts` (ADR-0037 pattern).
 
 2. **Opaque per-identity storage namespace.** The response carries
