@@ -395,13 +395,13 @@ when it is a failure, so opening the app on a new device does not replay a
 stack of stale "Import abgeschlossen" toasts or an old failure that a later
 success superseded.
 
-The "ohne Kategorie" count is shared by the pill, active card, history row and
-completion toast and is computed as `labelsTotal − labelsDone`, i.e. failed
+For a completed batch, the "ohne Kategorie" count is shared by the pill,
+active card, history row and completion toast and is computed as `labelsTotal − labelsDone`, i.e. failed
 **and** exhausted-pending rows; a batch with 7 done, 1 failed and 2
 exhausted-pending rows reads "3 ohne Kategorie" everywhere.
 
 Outcomes are recorded in `localStorage` under a per-identity key
-(`geldlage.import.acknowledged.<storageId>`) as `{version: 1, batches}`, where
+(`geldlage.import.acknowledged.<storageId>`) as `{version: 1, savedAt, batches}`, where
 `batches` maps each batch id to its status + `updatedAt`. `<storageId>` is an
 opaque hash of the OIDC issuer + subject returned by the bootstrap endpoint,
 not `users.id`: the numeric key is an `AUTOINCREMENT` value that can be
@@ -423,12 +423,14 @@ import keeps running, and the imports history row for an active batch offers
 **"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
 in-memory one) and brings the pill back. An active batch's dismissal is
 persisted per identity (`geldlage.import.dismissed.<storageId>`,
-`{version: 1, entries}`) as the batch id plus its `completedAt` completion
+`{version: 1, savedAt, entries}`) as the batch id plus its `completedAt` completion
 epoch. Stage transitions do not change that epoch, so a dismissal survives
 reloads while the same run (including the re-point that follows a completion)
 continues; when the run completes again the epoch advances, so a later
 re-pointed run shows. If the user dismissed the re-pointed run itself, it
-stays hidden until that run completes again. Dismissals of terminal cards are
+stays hidden until that run completes again; a cross-tab write keeps the higher
+`completedAt` epoch, so a stale tab cannot resurrect a run another tab
+dismissed. Dismissals of terminal cards are
 session-only: a terminal batch is never restored as an active card, and a
 later re-point must show the new run. The in-memory dismissal hides the batch
 for the rest of the tab session either way. Dismissing does **not** stop

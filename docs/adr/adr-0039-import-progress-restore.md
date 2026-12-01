@@ -30,7 +30,7 @@ problem is discovery, not progress transport.
    (ADR-0032); browser storage must not be named by it. The namespace is used
    for two per-browser stores:
    - `geldlage.import.acknowledged.<storageId>` —
-     `{version: 1, batches: {batchId: "status:updatedAt"}}`. One marker per
+     `{version: 1, savedAt, batches: {batchId: "status:updatedAt"}}`. One marker per
      batch (not a single slot) so acknowledging an older outcome cannot replay
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and announces its next completion
@@ -38,7 +38,7 @@ problem is discovery, not progress transport.
      tabs advanced the same batch. Written to `localStorage` and mirrored to
      `sessionStorage`; both copies carry `savedAt` and reads prefer the newer
      one, covering private mode and a quota-blocked localStorage write.
-   - `geldlage.import.dismissed.<storageId>` — `{version: 1, entries}`.
+   - `geldlage.import.dismissed.<storageId>` — `{version: 1, savedAt, entries}`.
      An **active** dismissal stores the batch's `completedAt` epoch; the pill
      stays hidden across reloads and stage transitions while that epoch is
      unchanged. `completedAt` is the last completion epoch: a re-point keeps
@@ -51,7 +51,9 @@ problem is discovery, not progress transport.
      session in all cases. The imports history row for an active batch offers
      a **"Fortschritt anzeigen"** control that removes the persisted entry (and
      the in-memory dismissal) and re-opens the pill; the X's tooltip states
-     that the import keeps running.
+     that the import keeps running. Cross-tab writes keep the higher
+     `completedAt` epoch, so a stale tab cannot resurrect a batch another tab
+     already dismissed for a newer run.
 
 3. **Announcement policy.** A browser with an existing ack store announces
    every unacknowledged outcome in the window, oldest first; replayed toasts

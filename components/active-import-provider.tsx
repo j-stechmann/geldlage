@@ -9,8 +9,8 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
-  missingLabelCount,
 } from "@/lib/import/format"
+import { missingLabelCount } from "@/lib/import/progress"
 import {
   isPollableImportStatus,
   isTerminalImportStatus,

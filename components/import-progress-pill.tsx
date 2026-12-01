@@ -6,12 +6,8 @@ import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useActiveImport } from "@/components/active-import-provider"
-import {
-  duplicateLabel,
-  importErrorText,
-  importProgressPercent,
-  missingLabelCount,
-} from "@/lib/import/format"
+import { duplicateLabel, importErrorText } from "@/lib/import/format"
+import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
 import { importStageLabel, isTerminalImportStatus } from "@/lib/import/status"
 
 export function ImportProgressPill() {

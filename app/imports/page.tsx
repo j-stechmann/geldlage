@@ -17,13 +17,8 @@ import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
-import {
-  duplicateLabel,
-  importErrorText,
-  importProgressPercent,
-  missingLabelCount,
-  rowsLabel,
-} from "@/lib/import/format"
+import { duplicateLabel, importErrorText, rowsLabel } from "@/lib/import/format"
+import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
   isTerminalImportStatus,
@@ -204,7 +199,7 @@ function ActiveImportCard() {
           {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
           {duplicateLabel(batch.rowsDuplicate)} · {batch.rowsUpdated}{" "}
           aktualisiert
-          {missing > 0 ? ` · ${missing} ohne Kategorie` : ""}
+          {terminal && missing > 0 ? ` · ${missing} ohne Kategorie` : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -287,7 +282,8 @@ function HistoryTable() {
                     {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
                     {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)} ·{" "}
                     {b.rowsUpdated} aktualisiert
-                    {missingLabelCount(b) > 0
+                    {isTerminalImportStatus(b.status) &&
+                    missingLabelCount(b) > 0
                       ? ` · ${missingLabelCount(b)} ohne Kategorie`
                       : ""}
                   </p>

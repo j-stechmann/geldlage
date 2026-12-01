@@ -28,12 +28,16 @@ export const STUCK_IMPORT_STATUSES = [
 
 /**
  * Narrows untrusted API/DB status text. The schema has no CHECK constraint,
- * so this accepts `string` rather than only the known union.
+ * so this accepts `string` rather than only the known union. The sets derive
+ * from the tuples above so a new stage cannot drift between them.
  */
+const TERMINAL_STATUS_SET = new Set<string>(TERMINAL_IMPORT_STATUSES)
+const ACTIVE_STATUS_SET = new Set<string>(ACTIVE_IMPORT_STATUSES)
+
 export function isTerminalImportStatus(
   status: string
 ): status is "completed" | "failed" {
-  return status === "completed" || status === "failed"
+  return TERMINAL_STATUS_SET.has(status)
 }
 
 /**
@@ -41,7 +45,7 @@ export function isTerminalImportStatus(
  * status must not turn into an infinite poll while rendering verbatim.
  */
 export function isPollableImportStatus(status: string): boolean {
-  return status === "parsing" || status === "importing" || status === "labeling"
+  return ACTIVE_STATUS_SET.has(status)
 }
 
 /** Long-form stage labels for the floating progress pill / active card. */

@@ -3,8 +3,6 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
-  importProgressPercent,
-  missingLabelCount,
   rowsLabel,
 } from "@/lib/import/format"
 import {
@@ -29,23 +27,6 @@ describe("rowsLabel", () => {
     expect(rowsLabel(0)).toBe("0 Zeilen")
     expect(rowsLabel(1)).toBe("1 Zeile")
     expect(rowsLabel(2)).toBe("2 Zeilen")
-  })
-})
-
-describe("missingLabelCount", () => {
-  it("counts failed and exhausted-pending rows as missing", () => {
-    expect(missingLabelCount({ labelsTotal: 10, labelsDone: 7 })).toBe(3)
-    expect(missingLabelCount({ labelsTotal: 10, labelsDone: 10 })).toBe(0)
-    // Clamp a drifting counter rather than render a negative count.
-    expect(missingLabelCount({ labelsTotal: 3, labelsDone: 4 })).toBe(0)
-  })
-})
-
-describe("importProgressPercent", () => {
-  it("stays below 100 while work remains and hits 100 on completion", () => {
-    expect(importProgressPercent(0, 0)).toBe(0)
-    expect(importProgressPercent(999, 1000)).toBe(99)
-    expect(importProgressPercent(1000, 1000)).toBe(100)
   })
 })
 
