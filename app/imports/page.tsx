@@ -39,6 +39,12 @@ function ImportDropzone() {
   const queryClient = useQueryClient()
 
   const upload = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+      toast.error("Nur CSV-Dateien werden unterstützt", {
+        description: file.name,
+      })
+      return
+    }
     setIsUploading(true)
     try {
       const body = new FormData()
@@ -181,13 +187,16 @@ function ActiveImportCard() {
 
   const terminal = isTerminalImportStatus(batch.status)
   const polling = isPollableImportStatus(batch.status)
+  const labelsProcessed = batch.labelsDone + batch.labelsFailed
+  const rowsProcessed =
+    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated
   const labelProgress = importProgressPercent(
-    batch.labelsDone + batch.labelsFailed,
+    labelsProcessed,
     batch.labelsTotal,
     false
   )
   const rowProgress = importProgressPercent(
-    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated,
+    rowsProcessed,
     batch.rowsTotal,
     false
   )
@@ -230,13 +239,14 @@ function ActiveImportCard() {
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                   <span>Zeilen</span>
                   <span>
-                    {batch.rowsImported +
-                      batch.rowsDuplicate +
-                      batch.rowsUpdated}
-                    /{batch.rowsTotal}
+                    {rowsProcessed}/{batch.rowsTotal}
                   </span>
                 </div>
-                <Progress value={rowProgress} aria-label="Zeilen" />
+                <Progress
+                  value={rowProgress}
+                  aria-label="Zeilen in der Import-Karte"
+                  aria-valuetext={`${rowsProcessed} von ${batch.rowsTotal}`}
+                />
               </div>
             )}
             {batch.labelsTotal > 0 && (
@@ -244,13 +254,17 @@ function ActiveImportCard() {
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                   <span>Kategorisierung</span>
                   <span>
-                    {batch.labelsDone + batch.labelsFailed}/{batch.labelsTotal}
+                    {labelsProcessed}/{batch.labelsTotal}
                     {batch.labelsFailed > 0
                       ? ` (${batch.labelsFailed} fehlgeschlagen)`
                       : ""}
                   </span>
                 </div>
-                <Progress value={labelProgress} aria-label="Kategorisierung" />
+                <Progress
+                  value={labelProgress}
+                  aria-label="Kategorisierung in der Import-Karte"
+                  aria-valuetext={`${labelsProcessed} von ${batch.labelsTotal}`}
+                />
               </div>
             )}
           </>
@@ -333,13 +347,13 @@ function HistoryTable() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle
+        <h2
           id="import-history-title"
           tabIndex={-1}
-          className="w-fit rounded-sm text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-fit rounded-sm font-heading text-base leading-snug font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Import-Verlauf
-        </CardTitle>
+        </h2>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -405,8 +419,18 @@ function HistoryTable() {
                               // epoch if dismissed before the query resolves.
                               showBatch(b.id, b)
                               requestAnimationFrame(() => {
+                                const pill = document.getElementById(
+                                  "import-progress-pill"
+                                )
+                                if (pill) {
+                                  pill.focus()
+                                  return
+                                }
+                                // The row vanished before the pill mounted:
+                                // keep focus here rather than dropping it to
+                                // <body>.
                                 document
-                                  .getElementById("import-progress-pill")
+                                  .getElementById(`import-restore-${b.id}`)
                                   ?.focus()
                               })
                             }}

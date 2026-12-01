@@ -187,12 +187,13 @@ These hold everywhere in the codebase and are the backbone of the test suite:
   is user-scoped and already ordered, so even the oldest stuck `labeling`
   row is one range scan with no temp B-tree (`tests/import-indexes.test.ts`
   asserts the plan with and without `ANALYZE`).
-- `GET /api/transactions` caps `pageSize` at 100; imports history is limited
-  to the latest 50 batches.
+- `GET /api/transactions` caps `pageSize` at 100; imports history returns the
+  latest 50 batches plus every active batch (the active merge keeps an old
+  stuck run reachable even beyond the 50-row window).
 - Import progress counters are computed live per read
   (`COUNT(*) FILTER (WHERE …)`), avoiding stored-counter drift
   ([ADR-0019](adr/adr-0019-live-batch-counters.md)); the page-load bootstrap
-  and the 50-row history decorate their whole window with one grouped query
+  and the history window decorate their whole result with one grouped query
   instead of N+1 reads.
 - Prediction training is CPU-only and dependency-free: a Tweedie daily GLM
   plus a baseline bake-off. On the reference machine, 1,394 days of history

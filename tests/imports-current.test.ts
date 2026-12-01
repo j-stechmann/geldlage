@@ -451,6 +451,36 @@ describe("GET /api/imports/current", () => {
     expect(storageIdA).toMatch(/^[0-9a-f]{32}$/)
   })
 
+  it("keeps an old active batch in history beyond the 50 newest rows", async () => {
+    seedBatch(
+      userA,
+      "stuck-labeling",
+      "labeling",
+      "2026-01-01T00:00:00.000Z",
+      "2026-01-01T00:00:00.000Z"
+    )
+    for (let i = 0; i < 51; i++) {
+      seedBatch(
+        userA,
+        `recent-${String(i).padStart(2, "0")}`,
+        "completed",
+        `2026-02-01T12:${String(i).padStart(2, "0")}:00.000Z`
+      )
+    }
+
+    const res = await getHistory(
+      await authedRequest("http://test/api/imports/history", userA)
+    )
+    const body = await res.json()
+
+    expect(body.batches.map((b: { id: string }) => b.id)).toContain(
+      "stuck-labeling"
+    )
+    // The newest 50 rows plus the active run the bootstrap cannot return (a
+    // newer active batch wins there).
+    expect(body.batches).toHaveLength(51)
+  })
+
   it("breaks history creation-time ties deterministically", async () => {
     seedBatch(userA, "tie-a", "completed", "2026-02-01T10:00:00.000Z")
     seedBatch(userA, "tie-b", "failed", "2026-02-01T10:00:00.000Z")

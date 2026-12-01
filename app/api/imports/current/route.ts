@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { getDb } from "@/lib/db"
-import { ACTIVE_IMPORT_STATUS_SQL, importBatches } from "@/lib/db/schema"
+import { importBatches } from "@/lib/db/schema"
+import { activeImportQuery } from "@/lib/import/active-query"
 import { withLabelCountersMany } from "@/lib/import/counters"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
 import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
@@ -54,24 +55,9 @@ export async function GET(request: NextRequest) {
   const { active, recentOutcomes } = db.transaction((tx) => {
     // Old and new active batches can coexist (a newer import finishes while an
     // older labeling run continues), so select the newest active independently
-    // of the terminal window below. `id` breaks same-millisecond ties so the
-    // restored pill cannot flip between two newly created batches.
-    const activeRow =
-      tx
-        .select()
-        .from(importBatches)
-        .where(
-          and(
-            eq(importBatches.userId, session.uid),
-            // Literal statuses (not bound parameters) so SQLite can prove the
-            // partial active-import index predicate; the constants come from
-            // the same tuple as the DDL.
-            sql`${importBatches.status} IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`
-          )
-        )
-        .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
-        .limit(1)
-        .get() ?? null
+    // of the terminal window below. The shared builder keeps the literal
+    // statuses that let SQLite prove the partial active-import index.
+    const activeRow = activeImportQuery(tx, session.uid).get() ?? null
     const outcomes = tx
       .select()
       .from(importBatches)

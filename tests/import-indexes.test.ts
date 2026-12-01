@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { and, desc, eq, sql } from "drizzle-orm"
 import { createTestDb, migrateSchema, type Db } from "@/lib/db"
-import { ACTIVE_IMPORT_STATUS_SQL, importBatches } from "@/lib/db/schema"
+import { activeImportQuery } from "@/lib/import/active-query"
 import { seedUser } from "./helpers"
 
 function indexNames(db: Db): string[] {
@@ -24,22 +23,6 @@ function queryPlan(db: Db, sql: string, ...params: unknown[]): string {
   )
     .map((row) => row.detail)
     .join("\n")
-}
-
-/** The route's actual Drizzle query (literal statuses, bound user id). */
-function activeQuery(db: Db, userId: number) {
-  return db
-    .select()
-    .from(importBatches)
-    .where(
-      and(
-        eq(importBatches.userId, userId),
-        sql`${importBatches.status} IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`
-      )
-    )
-    .orderBy(desc(importBatches.createdAt), desc(importBatches.id))
-    .limit(1)
-    .toSQL()
 }
 
 const TERMINAL_QUERY = `SELECT * FROM import_batches
@@ -79,6 +62,15 @@ describe("import batch indexes", () => {
         `CREATE INDEX import_batches_user_status_updated_idx
            ON import_batches (user_id, status, updated_at)`
       )
+      // An intermediate build also shipped a partial index with a smaller
+      // predicate. CREATE INDEX IF NOT EXISTS would keep it forever; migrate
+      // must rebuild it for the current vocabulary.
+      db.$client.exec(`DROP INDEX import_batches_user_active_created_id_idx`)
+      db.$client.exec(
+        `CREATE INDEX import_batches_user_active_created_id_idx
+           ON import_batches (user_id, created_at, id)
+           WHERE status IN ('parsing', 'importing')`
+      )
       migrateSchema(db)
 
       const names = indexNames(db)
@@ -86,6 +78,16 @@ describe("import batch indexes", () => {
       expect(names).toContain("import_batches_user_updated_id_idx")
       expect(names).not.toContain("import_batches_user_status_created_idx")
       expect(names).not.toContain("import_batches_user_status_updated_idx")
+      const activeSql = (
+        db.$client
+          .prepare(
+            `SELECT sql FROM sqlite_master
+             WHERE type = 'index'
+               AND name = 'import_batches_user_active_created_id_idx'`
+          )
+          .get() as { sql: string }
+      ).sql
+      expect(activeSql).toContain("('parsing', 'importing', 'labeling')")
     } finally {
       db.$client.close()
     }
@@ -101,7 +103,7 @@ describe("import batch indexes", () => {
          VALUES (?, ?, ?, ?, ?, ?)`
       )
       // Mostly terminal (the normal state); only a few active rows. This is
-      // the distribution where the status index is the better active scan.
+      // the distribution where the partial active index should win.
       const seed = db.$client.transaction(() => {
         for (let i = 0; i < 1000; i++) {
           const status =
@@ -122,7 +124,7 @@ describe("import batch indexes", () => {
       // Production does not run ANALYZE, so pin the no-stats plan first: the
       // partial active index is user-scoped and already ordered, so even the
       // oldest (stuck) active row is one range scan with no sort.
-      const active = activeQuery(db, userId)
+      const active = activeImportQuery(db, userId).toSQL()
       const activePlan = queryPlan(db, active.sql, ...active.params)
       expect(activePlan).toContain("import_batches_user_active_created_id_idx")
       expect(activePlan).not.toContain("TEMP B-TREE")

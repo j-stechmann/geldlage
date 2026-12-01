@@ -20,10 +20,15 @@
   page, lifts and shifts the toast stack clear of the dock (top-center while
   the full-screen mobile dock is open), shows a dismissible loading state, and
   moves focus when shown or hidden. Retrying exhausted labels re-points owning
-  completed or failed batches (clearing a stale failure) so the pill resumes
-  instead of showing a stale terminal count. Persisted/upload errors render in German:
+  completed or failed batches (clearing a stale failure) so an already-observed
+  pill resumes instead of showing a stale terminal count; the history endpoint
+  returns the latest 50 rows plus every active batch so an older stuck run
+  stays restorable. A completion with rows still missing a category uses a
+  warning toast instead of green success, and an unknown-status hint is
+  session-only like a terminal card. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic
-  sentence (the raw detail stays in the server log). See
+  sentence (the raw detail stays in the server log). The `/imports` dropzone
+  shares the global CSV-extension guard. See
   [docs/frontend.md](docs/frontend.md) and
   [ADR-0039](docs/adr/adr-0039-import-progress-restore.md).
 
@@ -34,6 +39,12 @@
   old cookie that survived a fresh-start wipe cannot read or write the new
   owner of a recycled `AUTOINCREMENT` id; the import bootstrap's uid-scoped
   rows and issuer+subject-scoped `storageId` therefore always agree.
+- **import restore hardening**: a history restore replaces a stale terminal or
+  older live per-batch cache instead of dismissing the wrong completion epoch;
+  a cross-tab acknowledgment suppresses only the duplicate toast, not this
+  tab's cache invalidations; same-millisecond `completed`/`failed` transitions
+  are distinct acknowledgment markers; and the partial active-import index is
+  rebuilt when its status predicate changes.
 
 ## v1.25.0
 

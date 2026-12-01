@@ -566,6 +566,28 @@ function dropLegacyUserlessTables(db: Db) {
   }
 }
 
+/**
+ * The partial active-import index embeds the status vocabulary in its WHERE
+ * clause. `CREATE INDEX IF NOT EXISTS` silently keeps an old predicate when
+ * that vocabulary changes (or is reordered), so existing DBs would stop using
+ * the index. Rebuild only when the stored predicate differs.
+ */
+function ensureActiveImportIndex(db: Db) {
+  const name = "import_batches_user_active_created_id_idx"
+  const row = db.all<{ sql: string }>(
+    `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${name}'`
+  )[0]
+  const expected = schema.ACTIVE_IMPORT_STATUS_SQL.replace(/\s+/g, "")
+  const stored = row?.sql
+    .match(/WHERE\s+status\s+IN\s*\(([^)]*)\)/i)?.[1]
+    ?.replace(/\s+/g, "")
+  if (row && stored === expected) return
+  db.run(`DROP INDEX IF EXISTS ${name}`)
+  db.run(
+    `CREATE INDEX IF NOT EXISTS ${name} ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`
+  )
+}
+
 export function migrateSchema(db: Db) {
   const cols = (table: string) =>
     db.all<{ name: string }>(`PRAGMA table_info(${table})`).map((c) => c.name)
@@ -755,9 +777,7 @@ export function migrateSchema(db: Db) {
   db.run(
     `CREATE INDEX IF NOT EXISTS import_batches_user_updated_id_idx ON import_batches (user_id, updated_at, id)`
   )
-  db.run(
-    `CREATE INDEX IF NOT EXISTS import_batches_user_active_created_id_idx ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`
-  )
+  ensureActiveImportIndex(db)
   db.run(`
     CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,

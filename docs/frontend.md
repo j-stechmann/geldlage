@@ -381,10 +381,13 @@ account filter blanks the overlay until the differently scoped read lands.
 **Restoring after a reload**: on every full page load the provider asks
 `/api/imports/current` for the session user's newest active batch and up to ten
 completed/failed outcomes finalized (`updatedAt`) in the last 24 hours (older
-outcomes stay in the latest-50 import history). Only the newest active batch
+outcomes stay in the import history, which returns the latest 50 rows plus
+every active batch). Only the newest active batch
 is restored when several coexist (a new upload may run while an older
 `labeling` batch drains); the older run's outcome still lands on a later full
-load while it is inside the window. An active batch is shown immediately
+load while it is inside the window, and its history row's "Fortschritt
+anzeigen" control stays reachable even when it is older than those 50 rows. An
+active batch is shown immediately
 through the `["import", id]` query placeholder and the 1 Hz poll resumes, so a
 reload or freshly opened tab re-shows the pill (a stuck `labeling` batch keeps
 doing so until the worker drains it or the pill is dismissed). A locally
@@ -395,8 +398,10 @@ data, so the pill is immediately usable and a dismissal records the run's real
 instead of leaving an invisible pill (and toast offset) behind.
 On a browser that
 already has an acknowledgment store, every outcome it has not acknowledged is
-announced once, oldest first, with the normal completion/failure toast —
-including an older failure that predates a newer running import. Toasts for
+announced once, oldest first, with the completion/failure toast (a completed
+batch whose missing-category summary is non-empty uses a warning toast, not a
+green success) — including an older failure that predates a newer running
+import. Toasts for
 outcomes older than a minute carry the outcome's relative age (e.g.
 `· vor 2 Std.`), whether they came from the bootstrap or a poll that resumed
 later, so a stale outcome is not mistaken for a live one. A first visit in a
@@ -438,11 +443,13 @@ batch, so another tab's acknowledgments are not overwritten. If
 the same data falls back to `sessionStorage`; both copies carry a `savedAt`.
 Acknowledgment reads merge both copies (newest marker per batch, keeping the
 25 newest by marker time), so a quota-blocked copy cannot hide a marker the
-other one has. Dismissal reads still prefer the newer copy for display;
-writes and explicit removals union both copies by batch id (highest completion
-epoch) before rewriting both, so entries that exist only in the quota-frozen
-copy are not dropped, and the union is trimmed to the 50 newest completion
-epochs. A copy that cannot be written keeps the stale entry until it can be.
+other one has. Dismissal reads also union both valid copies by batch id
+(highest completion epoch), falling back to the valid older copy when the
+newer one is corrupt or an unknown version; writes and explicit removals use
+the same union before rewriting both, so entries that exist only in the
+quota-frozen copy are not dropped, and the union is trimmed to the 50 newest
+completion epochs. A copy that cannot be written keeps the stale entry until
+it can be.
 Keeping one marker per batch (rather than a single slot) means
 acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast. The stores are bounded: the newest 25 acknowledgments and
@@ -454,9 +461,10 @@ anzeigen" clears the entry for both tabs when both copies are writable.
 
 Deleting a label or applying a label rule re-points owning completed batches
 to `labeling`; the labels page invalidates the `["import"]`/`["imports"]`
-queries, so a terminal pill that had stopped polling resumes in the current
-tab and the next completion announces as a new run instead of only after a
-reload.
+queries, so an already-observed terminal pill that had stopped polling resumes
+in the current tab and the next completion announces as a new run instead of
+only after a reload. A terminal batch the tab never mounted has no per-batch
+query to resume; its history row's "Fortschritt anzeigen" control restores it.
 
 Dismissing the pill hides only that batch, not a different discovered import
 that is still running. The active control is a minimize (minus) button, not a
@@ -513,8 +521,10 @@ stable "Import-Verlauf" heading only when the retry button still owned focus
 or a vanished row unmounts the pill while it owns focus: the history restore
 control is preferred, then the pre-pill control, then `<main>`.
 The pill sits
-at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
-(`z-50`), above page content. On desktop it centers over the page column, not
+at `z-30` — below dialogs/sheets, above page content — and is not rendered at
+all while the full-screen mobile agent dock (`z-50`) is open, so its controls
+cannot remain focusable behind that overlay. On desktop it centers over the
+page column, not
 the viewport: the dock publishes its rendered width as `--agent-dock-width`
 and the pill subtracts it (and caps its own width) so it cannot cover the chat
 composer. The pill publishes its measured height as `--import-pill-height`;

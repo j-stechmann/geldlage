@@ -711,6 +711,48 @@ describe("retry requeue", () => {
     expect(getTx(belowCap)!.labelStatus).toBe("failed")
   })
 
+  it("does not revive exhausted non-booked rows", () => {
+    const batchId = seedBatch("completed")
+    seedTx(batchId, {
+      status: "Nicht gebucht",
+      labelStatus: "failed",
+      labelAttempts: 5,
+    })
+
+    expect(resetFailedLabels(5, userId)).toBe(0)
+    expect(
+      db
+        .select({ status: importBatches.status })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()?.status
+    ).toBe("completed")
+  })
+
+  it("refreshes stored counters for an already-labeling batch", () => {
+    const batchId = seedBatch("labeling")
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({
+          status: importBatches.status,
+          labelsTotal: importBatches.labelsTotal,
+          labelsDone: importBatches.labelsDone,
+          labelsFailed: importBatches.labelsFailed,
+        })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()
+    ).toEqual({
+      status: "labeling",
+      labelsTotal: 1,
+      labelsDone: 0,
+      labelsFailed: 0,
+    })
+  })
+
   it("re-points a completed batch that owns revived rows back to labeling", () => {
     const batchId = seedBatch("completed")
     seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })

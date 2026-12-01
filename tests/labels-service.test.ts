@@ -40,6 +40,7 @@ function seedBatch(status = "labeling"): string {
 function seedTx(
   batchId: string,
   overrides: Partial<{
+    status: string
     labelStatus: string
     labelAttempts: number
     categoryId: number | null
@@ -186,6 +187,30 @@ describe("resetTransactionsForLabelDeletion", () => {
 
     expect(getBatch(completed)!.status).toBe("labeling")
     expect(getBatch(failed)!.status).toBe("failed")
+  })
+
+  it("does not re-point a completed batch for a non-booked row", () => {
+    const batchId = seedBatch("completed")
+    const pendingTx = seedTx(batchId, {
+      status: "Nicht gebucht",
+      labelStatus: "labeled",
+    })
+    const catId = db
+      .insert(categories)
+      .values({ userId, name: "Alt", nameKey: "alt", language: "de" })
+      .returning()
+      .get().id
+    db.update(transactions)
+      .set({ categoryId: catId })
+      .where(eq(transactions.id, pendingTx))
+      .run()
+
+    resetTransactionsForLabelDeletion(catId)
+
+    // The row is still uncategorized, but the worker cannot label it, so the
+    // batch must not enter a labeling run that would complete again.
+    expect(getTx(pendingTx)!.categoryId).toBeNull()
+    expect(getBatch(batchId)!.status).toBe("completed")
   })
 
   it("runs inside the caller's transaction when passed (atomic delete path)", () => {

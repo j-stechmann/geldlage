@@ -21,7 +21,9 @@ problem is discovery, not progress transport.
    outcome became final) is in the last 24 hours, newest first with a
    deterministic `id` tie-break. Only the newest active batch is returned;
    an older active run (several can coexist) is reachable through the import
-   history's **"Fortschritt anzeigen"** control. Every row is decorated with
+   history's **"Fortschritt anzeigen"** control — the history endpoint returns
+   the latest 50 rows **plus** every active batch, so a stuck run older than
+   those 50 is not lost. Every row is decorated with
    live label counters from **one** grouped read; the endpoint runs on every
    full page load because the provider is mounted in the root layout. It
    returns no cutoff for active batches: a stuck `labeling` batch must still
@@ -97,8 +99,9 @@ problem is discovery, not progress transport.
    import replaced it. A terminal card for a discovered batch that finishes
    while a local batch currently owns the pill is suppressed; if no local
    batch owns the pill, the terminal summary stays until dismissed. A
-   terminal query has stopped polling, so the labels page invalidates the
-   import queries when a label/rule change can re-point a completed batch;
+   terminal query has stopped polling, so the labels page and the manual
+   label retry invalidate the import queries when a label/rule change or
+   revived exhausted rows can re-point a completed (or retried failed) batch;
    the query then sees `labeling` again and resumes its 1 Hz poll in the
    current tab.
 

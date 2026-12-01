@@ -59,26 +59,6 @@ function readRaw(area: "local" | "session", key: string): string | null {
   }
 }
 
-/** `savedAt` of a stored JSON value; 0 legacy, -1 absent, -2 corrupt. */
-function storedAt(raw: string | null): number {
-  if (raw === null) return -1
-  try {
-    const value = JSON.parse(raw) as { savedAt?: unknown } | null
-    return typeof value?.savedAt === "number" ? value.savedAt : 0
-  } catch {
-    return -2
-  }
-}
-
-function readStorage(key: string): string | null {
-  const local = readRaw("local", key)
-  const session = readRaw("session", key)
-  // Prefer the explicitly newer copy; equal/absent timestamps keep the shared
-  // localStorage value (cross-tab writes).
-  if (session !== null && storedAt(session) > storedAt(local)) return session
-  return local ?? session
-}
-
 function writeRaw(area: "local" | "session", key: string, value: string) {
   try {
     const storage = area === "local" ? localStorage : sessionStorage
@@ -168,7 +148,11 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
 }
 
 export function readDismissed(storageId: string): DismissedEntry[] | null {
-  return parseDismissed(readStorage(dismissedStorageKey(storageId)))
+  // Merge both copies instead of picking whichever has the newer `savedAt`:
+  // a newer copy can be corrupt/unknown-version and would otherwise shadow a
+  // valid older entry. The union keeps the higher epoch per batch id.
+  const copies = readDismissedCopies(storageId)
+  return copies.length === 0 ? null : mergeDismissedCopies(copies)
 }
 
 /**
@@ -315,12 +299,18 @@ export function isAcknowledged(
   batch: ImportBatchRow
 ): boolean {
   const stored = store.batches[batch.id]
-  // A marker at the same or a newer transition covers this (possibly stale)
-  // snapshot: another tab may already have acknowledged the newer run, and
-  // replaying the older transition after it would be a backwards toast.
-  return (
-    stored !== undefined && markerTime(stored) >= markerTime(markerFor(batch))
-  )
+  if (stored === undefined) return false
+  // A marker at a newer transition covers this (possibly stale) snapshot:
+  // another tab may already have acknowledged the newer run, and replaying
+  // the older transition after it would be a backwards toast. At the *same*
+  // millisecond, a different status is a real transition (completed → failed
+  // after a post-completion prune error), not the same run; compare the full
+  // marker instead of the timestamp alone.
+  const storedTime = markerTime(stored)
+  const current = markerFor(batch)
+  const currentTime = markerTime(current)
+  if (storedTime !== currentTime) return storedTime > currentTime
+  return stored === current
 }
 
 /** Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES. */
@@ -355,6 +345,12 @@ function markerTime(marker: string): string {
   return separator === -1 ? "" : marker.slice(separator + 1)
 }
 
+/** Status part of a `${status}:${updatedAt}` marker. */
+function markerStatus(marker: string): string {
+  const separator = marker.indexOf(":")
+  return separator === -1 ? marker : marker.slice(0, separator)
+}
+
 export function withAcknowledged(
   store: AckStore,
   batch: ImportBatchRow
@@ -380,9 +376,21 @@ export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
     const existing = batches[id]
     if (existing === undefined) {
       batches[id] = marker
-    } else if (markerTime(marker) > markerTime(existing)) {
-      delete batches[id]
-      batches[id] = marker
+    } else {
+      const nextTime = markerTime(marker)
+      const existingTime = markerTime(existing)
+      // At the same millisecond a failed marker is the safer winner: a
+      // post-completion failure must not be hidden behind the completion,
+      // while the reverse (a retry's success) is still announced because
+      // isAcknowledged compares the status at equal timestamps.
+      const sameTimeFailureWins =
+        nextTime === existingTime &&
+        markerStatus(marker) === "failed" &&
+        markerStatus(existing) !== "failed"
+      if (nextTime > existingTime || sameTimeFailureWins) {
+        delete batches[id]
+        batches[id] = marker
+      }
     }
   }
   // Keep the capacity an invariant of the store API, not only of callers that

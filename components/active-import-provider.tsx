@@ -11,7 +11,11 @@ import {
   importOutcomeAge,
   missingCategorySummary,
 } from "@/lib/import/format"
-import { importPollInterval, isTerminalImportStatus } from "@/lib/import/status"
+import {
+  importPollInterval,
+  isPollableImportStatus,
+  isTerminalImportStatus,
+} from "@/lib/import/status"
 import {
   emptyAckStore,
   isAcknowledged,
@@ -99,6 +103,19 @@ function announceTerminalBatch(
   if (!seen || compareOutcomes(batch, seen) >= 0) {
     newestOutcomeRef.current = { id: batch.id, updatedAt: batch.updatedAt }
   }
+  // Acknowledgment is per browser across tabs, but cache invalidation is per
+  // tab's QueryClient. Even when another tab already announced this terminal
+  // transition, this tab still holds pre-completion caches and must refresh
+  // them; only the duplicate toast is suppressed below.
+  if (batch.status === "completed") {
+    void queryClient.invalidateQueries({ queryKey: ["analytics"] })
+    void queryClient.invalidateQueries({ queryKey: ["transactions"] })
+    void queryClient.invalidateQueries({ queryKey: ["categories"] })
+    void queryClient.invalidateQueries({ queryKey: ["labels"] })
+    void queryClient.invalidateQueries({ queryKey: ["prediction"] })
+  } else if (batch.status === "failed") {
+    void queryClient.invalidateQueries({ queryKey: ["imports"] })
+  }
   if (isAcknowledged(ackStoreRef.current, batch)) return
   // An outcome older than a minute carries its age whether it came from the
   // bootstrap or a poll that resumed after the tab was backgrounded.
@@ -107,24 +124,22 @@ function announceTerminalBatch(
   const missingSummary = missingCategorySummary(batch)
   const missingSuffix = missingSummary ? ` · ${missingSummary}` : ""
   if (batch.status === "completed") {
-    toast.success("Import abgeschlossen", {
+    // A completion with unlabeled rows is not an unqualified success: the
+    // same toast must not be green when the missing summary says rows still
+    // need a category.
+    const notify = missingSummary ? toast.warning : toast.success
+    notify("Import abgeschlossen", {
       description: `${batch.rowsImported} neu, ${duplicateLabel(
         batch.rowsDuplicate
       )}${
         batch.rowsUpdated > 0 ? `, ${batch.rowsUpdated} aktualisiert` : ""
       } (${batch.fileName})${missingSuffix}${ageSuffix}`,
     })
-    void queryClient.invalidateQueries({ queryKey: ["analytics"] })
-    void queryClient.invalidateQueries({ queryKey: ["transactions"] })
-    void queryClient.invalidateQueries({ queryKey: ["categories"] })
-    void queryClient.invalidateQueries({ queryKey: ["labels"] })
-    void queryClient.invalidateQueries({ queryKey: ["prediction"] })
   }
   if (batch.status === "failed") {
     toast.error("Import fehlgeschlagen", {
       description: `${batch.fileName}: ${importErrorText(batch.error)}${missingSuffix}${ageSuffix}`,
     })
-    void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
   const next = withAcknowledged(ackStoreRef.current, batch)
   ackStoreRef.current = next
@@ -232,11 +247,11 @@ export function ActiveImportProvider({
           // Dismissed before its data arrived: a first run has no completion
           // epoch yet, so hide it if it is still active after a reload.
           added.push({ id, completedAt: null })
-        } else if (!isTerminalImportStatus(item.status)) {
+        } else if (isPollableImportStatus(item.status)) {
           added.push({ id, completedAt: item.completedAt ?? null })
         }
-        // Terminal cards are session-only: a terminal batch is never restored
-        // as active, and a later re-point must show the new run.
+        // Terminal and unknown-status hints are session-only: neither is
+        // restored as active, and a later re-point must show the new run.
       }
       if (!changed) return
       setDismissedBatchIds(new Set(dismissedRef.current))
@@ -588,6 +603,44 @@ export function ActiveImportProvider({
           next.set(batchId, placeholder)
           return next
         })
+        // A history row can be newer than a per-batch query that already
+        // stopped polling on a terminal (or vanished) row. Placeholder data is
+        // ignored once the query has data, and a terminal query will not
+        // refetch on its own, so replace that stale snapshot explicitly; the
+        // active placeholder then resumes the 1 Hz refetch interval.
+        const cached = queryClient.getQueryData<ImportBatchRow | null>([
+          "import",
+          batchId,
+        ])
+        // Keep a live query's own (usually newer) progress. Anything else —
+        // no data (including an errored first fetch), a 404, or a terminal
+        // snapshot the history row has superseded — is replaced so the pill
+        // renders the active row and the refetch interval can resume.
+        const cachedIsLive =
+          cached !== undefined &&
+          cached !== null &&
+          isPollableImportStatus(cached.status)
+        // A live cache only wins when it is at least as new as the history
+        // row; a backgrounded tab can hold a live snapshot from before a
+        // re-point. A terminal snapshot only wins when it is strictly newer
+        // (the history row has been superseded).
+        const cachedIsNewer =
+          cached !== undefined &&
+          cached !== null &&
+          cachedIsLive &&
+          cached.updatedAt >= placeholder.updatedAt
+        const cachedTerminalIsNewer =
+          cached !== undefined &&
+          cached !== null &&
+          !cachedIsLive &&
+          cached.updatedAt > placeholder.updatedAt
+        if (!cachedIsNewer && !cachedTerminalIsNewer) {
+          // An in-flight pre-re-point fetch must not overwrite the history
+          // row after setQueryData; the active placeholder schedules the next
+          // poll itself.
+          void queryClient.cancelQueries({ queryKey: ["import", batchId] })
+          queryClient.setQueryData(["import", batchId], placeholder)
+        }
       }
       pendingDismissalsRef.current = pendingDismissalsRef.current.filter(
         (entry) => entry.id !== batchId
@@ -602,7 +655,7 @@ export function ActiveImportProvider({
       }
       startPolling(batchId)
     },
-    [startPolling]
+    [queryClient, startPolling]
   )
 
   const clearActive = React.useCallback(() => {

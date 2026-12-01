@@ -280,7 +280,7 @@ export function ImportProgressPill() {
         ref={setPillNode}
         style={pillStyle}
         // Below dialogs/sheets and the mobile agent dock (z-50), above content.
-        className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
+        className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <div className="flex items-center justify-between gap-2">
           <p className="truncate text-sm font-medium text-muted-foreground">
@@ -293,13 +293,16 @@ export function ImportProgressPill() {
   }
 
   const terminal = isTerminalImportStatus(batch.status)
+  const labelsProcessed = batch.labelsDone + batch.labelsFailed
+  const rowsProcessed =
+    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated
   const labelProgress = importProgressPercent(
-    batch.labelsDone + batch.labelsFailed,
+    labelsProcessed,
     batch.labelsTotal,
     false
   )
   const rowProgress = importProgressPercent(
-    batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated,
+    rowsProcessed,
     batch.rowsTotal,
     false
   )
@@ -318,7 +321,7 @@ export function ImportProgressPill() {
       ref={setPillNode}
       style={pillStyle}
       // Below dialogs/sheets and the mobile agent dock (z-50), above content.
-      className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
+      className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span
         ref={statusRef}
@@ -351,11 +354,14 @@ export function ImportProgressPill() {
               <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                 <span>Zeilen</span>
                 <span>
-                  {batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated}{" "}
-                  / {batch.rowsTotal}
+                  {rowsProcessed} / {batch.rowsTotal}
                 </span>
               </div>
-              <Progress value={rowProgress} aria-label="Zeilen" />
+              <Progress
+                value={rowProgress}
+                aria-label="Zeilen im Import-Fortschritt"
+                aria-valuetext={`${rowsProcessed} von ${batch.rowsTotal}`}
+              />
             </div>
           ) : null}
           {batch.labelsTotal > 0 &&
@@ -364,13 +370,17 @@ export function ImportProgressPill() {
               <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                 <span>Kategorisierung</span>
                 <span>
-                  {batch.labelsDone + batch.labelsFailed}/{batch.labelsTotal}
+                  {labelsProcessed}/{batch.labelsTotal}
                   {batch.labelsFailed > 0
                     ? ` (${batch.labelsFailed} fehlgeschlagen)`
                     : ""}
                 </span>
               </div>
-              <Progress value={labelProgress} aria-label="Kategorisierung" />
+              <Progress
+                value={labelProgress}
+                aria-label="Kategorisierung im Import-Fortschritt"
+                aria-valuetext={`${labelsProcessed} von ${batch.labelsTotal}`}
+              />
             </div>
           ) : null}
         </div>

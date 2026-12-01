@@ -28,8 +28,8 @@ function useIsMobileViewport() {
   return mobile
 }
 
-/** Keep completion toasts clear of the measured pill and the chat dock. */
-function AppToaster() {
+/** Pill + completion toasts, kept clear of the chat dock. */
+function AppOverlays() {
   const { activeBatchId } = useActiveImport()
   const { open: dockOpen } = usePanelState()
   const mobile = useIsMobileViewport()
@@ -53,24 +53,31 @@ function AppToaster() {
     }),
     [activeBatchId]
   )
+  const obscuredByDock = mobile && dockOpen
   return (
-    <Toaster
-      richColors
-      // The mobile dock is a full-screen overlay above the pill; a bottom
-      // toast would cover its composer. Keep notifications at the top while
-      // it is open, and on the usual bottom-right stack otherwise.
-      position={mobile && dockOpen ? "top-center" : "bottom-right"}
-      // Cap the fixed 356px Sonner width to the remaining page column so a
-      // wide dock cannot push the toast's left edge off-screen.
-      style={
-        {
-          "--width":
-            "min(356px, calc(100vw - 2rem - var(--agent-dock-width, 0px)))",
-        } as CSSProperties
-      }
-      offset={offset}
-      mobileOffset={offset}
-    />
+    <>
+      {/* The mobile dock is a full-screen overlay above the pill. Keeping the
+          pill mounted behind it would leave its dismiss button in the tab
+          order and accessibility tree while invisible. */}
+      {!obscuredByDock && <ImportProgressPill />}
+      <Toaster
+        richColors
+        // A bottom toast would cover the full-screen mobile dock's composer.
+        // Keep notifications at the top while it is open, and on the usual
+        // bottom-right stack otherwise.
+        position={obscuredByDock ? "top-center" : "bottom-right"}
+        // Cap the fixed 356px Sonner width to the remaining page column so a
+        // wide dock cannot push the toast's left edge off-screen.
+        style={
+          {
+            "--width":
+              "min(356px, calc(100vw - 2rem - var(--agent-dock-width, 0px)))",
+          } as CSSProperties
+        }
+        offset={offset}
+        mobileOffset={offset}
+      />
+    </>
   )
 }
 
@@ -99,8 +106,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <ActiveImportProvider>
             <DragDropProvider>
               {children}
-              <ImportProgressPill />
-              <AppToaster />
+              <AppOverlays />
             </DragDropProvider>
           </ActiveImportProvider>
         </TooltipProvider>

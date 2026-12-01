@@ -282,6 +282,10 @@ export function resetStuckBatches(): number {
     .set({
       status: "failed",
       error: IMPORT_ERROR_SERVER_RESTART,
+      // A failed run never completes; drop any epoch left by a latent or
+      // hand-edited active row so dismissal/ack epoch logic cannot confuse it
+      // with the previous completion.
+      completedAt: null,
       updatedAt: new Date().toISOString(),
     })
     .where(inArray(importBatches.status, [...STUCK_IMPORT_STATUSES]))
@@ -310,7 +314,7 @@ export function resetFailedLabels(maxAttempts: number, userId: number): number {
         updatedAt: now,
       })
       .where(
-        sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId}`
+        sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId} AND ${transactions.status} = 'Gebucht'`
       )
       .returning({ id: transactions.id, batchId: transactions.batchId })
       .all()
@@ -324,6 +328,20 @@ export function resetFailedLabels(maxAttempts: number, userId: number): number {
       if (row.batchId !== null) batchIds.add(row.batchId)
     }
     if (batchIds.size > 0) {
+      // Same bookkeeping as label deletion / rule apply: refresh the stored
+      // counters even though the import API reads live values, because the
+      // agent query catalog exposes these columns. Do this for every batch
+      // whose rows were revived, including one already in `labeling`.
+      tx.update(importBatches)
+        .set({
+          labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
+          updatedAt: now,
+        })
+        .where(inArray(importBatches.id, [...batchIds]))
+        .run()
+      // Terminal batches that now own revived rows become active again.
       tx.update(importBatches)
         .set({ status: "labeling", error: null, updatedAt: now })
         .where(

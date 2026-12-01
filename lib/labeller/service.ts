@@ -272,6 +272,7 @@ export function resetTransactionsForLabelDeletion(
     .select({
       id: transactions.id,
       batchId: transactions.batchId,
+      status: transactions.status,
     })
     .from(transactions)
     .where(eq(transactions.categoryId, categoryId))
@@ -289,7 +290,10 @@ export function resetTransactionsForLabelDeletion(
         })
         .where(eq(transactions.id, row.id))
         .run()
-      if (row.batchId) batchIds.add(row.batchId)
+      // Only booked rows are labelable; a label on a Nicht gebucht row must
+      // not re-point a completed batch into a labeling run the worker can
+      // drain immediately (which would emit a spurious second completion).
+      if (row.batchId && row.status === "Gebucht") batchIds.add(row.batchId)
     }
     if (batchIds.size > 0) {
       const now = new Date().toISOString()
@@ -297,6 +301,8 @@ export function resetTransactionsForLabelDeletion(
         .set({
           status: "labeling",
           labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
           updatedAt: now,
         })
         .where(
@@ -394,7 +400,7 @@ export function applyRuleToTransactions(
     const label = tx
       .select({ id: categories.id, userId: categories.userId })
       .from(categories)
-      .where(eq(categories.id, labelId))
+      .where(and(eq(categories.id, labelId), eq(categories.userId, userId)))
       .get()
     if (!label) {
       labelMissing = true
@@ -428,6 +434,8 @@ export function applyRuleToTransactions(
         .set({
           status: "labeling",
           labelsTotal: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht')`,
+          labelsDone: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'labeled')`,
+          labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
           updatedAt: now,
         })
         .where(

@@ -145,7 +145,12 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
         </div>
       )}
       {isUploading && (
-        <div className="fixed right-4 bottom-4 z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg">
+        <div
+          className="fixed bottom-4 z-[100] rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground shadow-lg"
+          style={{
+            right: "calc(1rem + var(--agent-dock-width, 0px))",
+          }}
+        >
           Datei wird hochgeladen…
         </div>
       )}
