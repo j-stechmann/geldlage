@@ -61,6 +61,8 @@ export interface MockResponse {
   contentType?: string
   /** Consumed by exactly one matching call (earlier entries win). */
   once?: boolean
+  /** Await before responding; keeps one request pending for race tests. */
+  gate?: Promise<unknown>
 }
 
 export function stubFetch(responses: MockResponse[]) {
@@ -84,6 +86,7 @@ export function stubFetch(responses: MockResponse[]) {
       }
       const match = remaining[matchIdx]
       if (match.once) remaining.splice(matchIdx, 1)
+      if (match.gate) await match.gate
       const status = match.status ?? 200
       const contentType =
         match.contentType ??

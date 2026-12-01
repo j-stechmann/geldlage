@@ -93,4 +93,19 @@ describe("GET /api/imports/current", () => {
     expect(body.active.id).toBe("a-labeling")
     expect(body.latestTerminal).toBeNull()
   })
+
+  it("scopes the terminal read to the session user", async () => {
+    // User A's newest batch is terminal, so the latestTerminal read actually
+    // runs; user B's newer failure must not leak into it.
+    seedBatch(userA, "a-completed", "completed", "2026-02-01T10:00:00.000Z")
+    seedBatch(userB, "b-failed", "failed", "2026-02-01T11:00:00.000Z")
+
+    const res = await getCurrentImport(
+      await authedRequest("http://test/api/imports/current", userA)
+    )
+    const body = await res.json()
+
+    expect(body.active).toBeNull()
+    expect(body.latestTerminal.id).toBe("a-completed")
+  })
 })

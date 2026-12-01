@@ -402,4 +402,116 @@ describe("import progress discovery", () => {
     // User 1's store is untouched.
     expect(storedAcks(ACK_KEY_1)).toMatchObject({ initialized: true })
   })
+
+  it("persists an ack recorded before discovery resolves", async () => {
+    const failure = vi.spyOn(toast, "error")
+    const failed = batch({ status: "failed", error: "boom" })
+    // Returning browser: the ack store already exists.
+    seedAcks(ACK_KEY_1)
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery(), gate },
+      { url: "/api/imports/batch-1", json: failed },
+    ])
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("batch-1") },
+        "start"
+      )
+    }
+
+    const first = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
+
+    // The ack was recorded while discovery was still pending (userId unknown).
+    release()
+    await waitFor(() =>
+      expect(storedAcks()?.batches[failed.id]).toBe(marker(failed))
+    )
+
+    // A reload finds the persistent marker and does not replay the toast.
+    first.unmount()
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ latestTerminal: failed }),
+      },
+    ])
+    renderProvider()
+
+    await waitFor(() =>
+      expect(storedAcks()?.batches[failed.id]).toBe(marker(failed))
+    )
+    expect(failure).toHaveBeenCalledTimes(1)
+  })
+
+  it("announces a missed terminal even when a local import starts first", async () => {
+    const failure = vi.spyOn(toast, "error")
+    seedAcks(ACK_KEY_1)
+    const prior = batch({
+      id: "prior-batch",
+      fileName: "prior.csv",
+      status: "failed",
+      error: "prior failure",
+    })
+    const local = batch({ id: "local-batch", status: "importing" })
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { calls } = stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ latestTerminal: prior }),
+        gate,
+      },
+      { url: "/api/imports/local-batch", json: local },
+    ])
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local-batch") },
+        "start"
+      )
+    }
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url.includes("/api/imports/local-batch"))
+      ).toBe(true)
+    )
+
+    release()
+    await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
+    expect(failure.mock.calls[0]?.[1]?.description).toBe("prior failure")
+  })
 })

@@ -238,16 +238,16 @@ export function ActiveImportProvider({
       ? { initialized: true, batches: merged.batches }
       : merged
     ackStoreRef.current = store
-    if (firstRun) writeAckStore(userId, store)
+    // Persist on every successful discovery: acks recorded before the userId
+    // was known (a locally started import finishing first) are folded into
+    // `merged` and must survive a reload, not just the first-run seed.
+    writeAckStore(userId, store)
 
     const terminal = currentImport.latestTerminal
-    // A batch started in this tab owns the feedback flow; don't replay an
-    // older discovery snapshot over it.
-    if (
-      terminal &&
-      manualBatchId === null &&
-      !isAcknowledged(store, terminal)
-    ) {
+    // A locally started import can finish before discovery resolves, but the
+    // ack store still dedupes the two announcement paths. Do not drop an
+    // unacknowledged missed outcome just because another import is running.
+    if (terminal && !isAcknowledged(store, terminal)) {
       if (terminal.status === "failed" || !firstRun) {
         announceTerminalBatch(terminal, queryClient, ackStoreRef, userId)
       } else {
@@ -256,13 +256,7 @@ export function ActiveImportProvider({
         writeAckStore(userId, acked)
       }
     }
-  }, [
-    currentImport,
-    currentImportPending,
-    currentImportError,
-    manualBatchId,
-    queryClient,
-  ])
+  }, [currentImport, currentImportPending, currentImportError, queryClient])
 
   const { data: batch } = useQuery<ImportBatchState | null>({
     queryKey: ["import", activeBatchId],
