@@ -16,10 +16,10 @@ const ZERO_COUNTERS: LabelCounters = Object.freeze({
 })
 
 /**
- * Compute label progress for several batches in one grouped read. Same live
- * row ownership semantics as `computeLabelCounters` (re-pointed rows and
- * background relabels never drift the counters), but a page-load bootstrap
- * decorates its whole window with a single aggregate instead of N+1 scans.
+ * Compute label progress for several batches in one grouped read from live
+ * row ownership (re-pointed rows and background relabels never drift the
+ * counters). A page-load bootstrap decorates its whole window with a single
+ * aggregate instead of N+1 scans.
  */
 export function computeLabelCountersFor(
   batchIds: readonly string[]

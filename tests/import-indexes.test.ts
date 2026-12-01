@@ -49,9 +49,10 @@ describe("import batch indexes", () => {
         "id",
       ])
 
-      // A DB that ran an earlier build still carries status-prefixed
-      // composites; migrateSchema must drop them instead of leaving write
-      // amplification behind (CREATE INDEX IF NOT EXISTS cannot change them).
+      // A dev DB that ran an intermediate unreleased build still carries
+      // status-prefixed composites; migrateSchema must drop them instead of
+      // leaving write amplification behind (CREATE INDEX IF NOT EXISTS cannot
+      // change them). No released schema ever had these names.
       db.$client.exec(
         `CREATE INDEX import_batches_user_status_created_idx
            ON import_batches (user_id, status, created_at)`

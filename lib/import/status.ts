@@ -1,35 +1,27 @@
 /**
- * Client-safe import status vocabulary and presentation helpers.
+ * Client-safe import presentation helpers.
  *
- * The canonical wire vocabulary lives in `lib/contracts/imports.ts`; the
- * tuples below are the shared domain groupings: the bootstrap/history routes
- * need active vs. terminal, and startup recovery needs the stuck stages. The
- * German labels and poll decision stay here so the pill, page, routes and the
- * pipeline all read one source. Do not import `lib/db`/drizzle here.
+ * The canonical wire vocabulary and the active/terminal/stuck groupings live
+ * in `lib/contracts/imports.ts` (the server pipeline reads only those, never
+ * this presentation module). The German labels and poll decision stay here so
+ * the pill, page and routes share one source. Do not import `lib/db`/drizzle
+ * here.
  */
-import { IMPORT_STATUSES, type ImportStatus } from "@/lib/contracts/imports"
+import {
+  ACTIVE_IMPORT_STATUSES,
+  IMPORT_STATUSES,
+  STUCK_IMPORT_STATUSES,
+  TERMINAL_IMPORT_STATUSES,
+  type ImportStatus,
+} from "@/lib/contracts/imports"
 
-export { IMPORT_STATUSES, type ImportStatus }
-
-export const ACTIVE_IMPORT_STATUSES = [
-  "parsing",
-  "importing",
-  "labeling",
-] as const satisfies readonly ImportStatus[]
-
-export const TERMINAL_IMPORT_STATUSES = [
-  "completed",
-  "failed",
-] as const satisfies readonly ImportStatus[]
-
-/**
- * Startup recovery only touches the in-flight import job stages; `labeling`
- * is deliberately excluded so the worker can resume it (ADR-0011).
- */
-export const STUCK_IMPORT_STATUSES = [
-  "parsing",
-  "importing",
-] as const satisfies readonly ImportStatus[]
+export {
+  ACTIVE_IMPORT_STATUSES,
+  IMPORT_STATUSES,
+  STUCK_IMPORT_STATUSES,
+  TERMINAL_IMPORT_STATUSES,
+  type ImportStatus,
+}
 
 /**
  * Narrows untrusted API/DB status text. The schema has no CHECK constraint,

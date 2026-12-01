@@ -3,14 +3,12 @@ import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { getDb } from "@/lib/db"
 import { importBatches } from "@/lib/db/schema"
 import { withLabelCountersMany } from "@/lib/import/counters"
-import {
-  ACTIVE_IMPORT_STATUSES,
-  TERMINAL_IMPORT_STATUSES,
-} from "@/lib/import/status"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
 import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
 import {
+  ACTIVE_IMPORT_STATUSES,
   IMPORT_RECENT_OUTCOME_LIMIT,
+  TERMINAL_IMPORT_STATUSES,
   type ImportBootstrapResponse,
 } from "@/lib/contracts/imports"
 

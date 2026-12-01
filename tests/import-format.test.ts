@@ -3,12 +3,16 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
+  missingCategoryLabel,
   rowsLabel,
 } from "@/lib/import/format"
 import {
+  ACTIVE_IMPORT_STATUSES,
   IMPORT_HISTORY_STATUS_LABELS,
   IMPORT_STAGE_LABELS,
   IMPORT_STATUSES,
+  STUCK_IMPORT_STATUSES,
+  TERMINAL_IMPORT_STATUSES,
   importHistoryStatusLabel,
   importPollInterval,
   importStageLabel,
@@ -28,6 +32,13 @@ describe("rowsLabel", () => {
     expect(rowsLabel(0)).toBe("0 Zeilen")
     expect(rowsLabel(1)).toBe("1 Zeile")
     expect(rowsLabel(2)).toBe("2 Zeilen")
+  })
+})
+
+describe("missingCategoryLabel", () => {
+  it("keeps the noun and singularizes one missing row", () => {
+    expect(missingCategoryLabel(1)).toBe("1 Zeile ohne Kategorie")
+    expect(missingCategoryLabel(3)).toBe("3 Zeilen ohne Kategorie")
   })
 })
 
@@ -52,11 +63,36 @@ describe("importErrorText", () => {
     )
   })
 
-  it("passes other messages through and handles a missing error", () => {
-    expect(importErrorText("parse failed: row 3")).toBe("parse failed: row 3")
-    // A Map, not a plain-object lookup: prototype keys are ordinary messages.
-    expect(importErrorText("constructor")).toBe("constructor")
+  it("maps known parser/job messages to German", () => {
+    expect(importErrorText("parse failed: row 3")).toBe(
+      "Die CSV-Datei konnte nicht gelesen werden."
+    )
+    expect(importErrorText('missing column "Betrag (€)" in header row')).toBe(
+      "In der Kopfzeile fehlt die Spalte „Betrag (€)“."
+    )
+    expect(importErrorText('row 7: malformed amount "x"')).toBe(
+      "Zeile 7 enthält einen ungültigen Wert."
+    )
+    expect(
+      importErrorText("could not resolve account DE02120300000000202051")
+    ).toBe("Das Konto DE02120300000000202051 konnte nicht zugeordnet werden.")
+    expect(importErrorText("file is empty")).toBe("Die Datei ist leer.")
+    expect(importErrorText("file too large (max 25 MB)")).toBe(
+      "Die Datei ist zu groß (max. 25 MB)."
+    )
+    expect(importErrorText("internal_error")).toBe(
+      "Beim Import ist ein interner Fehler aufgetreten."
+    )
+  })
+
+  it("falls back generically for unknown messages and a missing error", () => {
+    // Prototype keys are ordinary unknown messages, not Map lookups.
+    expect(importErrorText("constructor")).toBe(
+      "Der Import ist fehlgeschlagen. Bitte versuche es erneut."
+    )
     expect(importErrorText(null)).toBe("Unbekannter Fehler")
+    expect(importErrorText("")).toBe("Unbekannter Fehler")
+    expect(importErrorText("   ")).toBe("Unbekannter Fehler")
   })
 })
 
@@ -75,6 +111,25 @@ describe("import status labels", () => {
     // stay visible to the user.
     expect(importStageLabel("queued")).toBe("queued")
     expect(importHistoryStatusLabel("queued")).toBe("queued")
+  })
+
+  it("partitions every canonical status into disjoint active/terminal sets", () => {
+    for (const status of IMPORT_STATUSES) {
+      const active = (ACTIVE_IMPORT_STATUSES as readonly string[]).includes(
+        status
+      )
+      const terminal = (TERMINAL_IMPORT_STATUSES as readonly string[]).includes(
+        status
+      )
+      expect(active || terminal).toBe(true)
+      expect(active && terminal).toBe(false)
+    }
+    // Startup recovery is a subset of the active stages and must not claim a
+    // labeling batch (the worker resumes it, ADR-0011).
+    for (const status of STUCK_IMPORT_STATUSES) {
+      expect(ACTIVE_IMPORT_STATUSES as readonly string[]).toContain(status)
+    }
+    expect(STUCK_IMPORT_STATUSES as readonly string[]).not.toContain("labeling")
   })
 
   it("polls only the known active stages", () => {

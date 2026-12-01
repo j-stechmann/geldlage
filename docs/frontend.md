@@ -377,30 +377,44 @@ account filter blanks the overlay until the differently scoped read lands.
 
 **Restoring after a reload**: on every full page load the provider asks
 `/api/imports/current` for the session user's newest active batch and up to ten
-completed/failed outcomes from the last 24 hours (older outcomes stay in the
-latest-50 import history). Only the newest active batch is restored when
-several coexist (a new upload may run while an older `labeling` batch drains);
-the older run's outcome still lands on a later full load while it is inside
-the window. An active batch is shown immediately through the
-`["import", id]` query placeholder and the 1 Hz poll resumes, so a reload or
-freshly opened tab re-shows the pill (a stuck `labeling` batch keeps doing so
-until the worker drains it or the pill is dismissed). On a browser that
+completed/failed outcomes finalized (`updatedAt`) in the last 24 hours (older
+outcomes stay in the latest-50 import history). Only the newest active batch
+is restored when several coexist (a new upload may run while an older
+`labeling` batch drains); the older run's outcome still lands on a later full
+load while it is inside the window. An active batch is shown immediately
+through the `["import", id]` query placeholder and the 1 Hz poll resumes, so a
+reload or freshly opened tab re-shows the pill (a stuck `labeling` batch keeps
+doing so until the worker drains it or the pill is dismissed). A locally
+started batch or a history restore whose row is still loading shows a
+dismissible loading pill, and a discovered row that 404s drops out of the
+active state instead of leaving an invisible pill (and toast offset) behind.
+On a browser that
 already has an acknowledgment store, every outcome it has not acknowledged is
 announced once, oldest first, with the normal completion/failure toast —
 including an older failure that predates a newer running import. Toasts for
 outcomes older than a minute carry the outcome's relative age (e.g.
 `· vor 2 Std.`), whether they came from the bootstrap or a poll that resumed
 later, so a stale outcome is not mistaken for a live one. A first visit in a
-fresh browser instead silently acknowledges the history and only surfaces the newest outcome
-when it is a failure, so opening the app on a new device does not replay a
-stack of stale "Import abgeschlossen" toasts or an old failure that a later
-success superseded.
+fresh browser instead silently acknowledges the history and only surfaces the
+newest outcome when it is a failure, so opening the app on a new device does
+not replay a stack of stale "Import abgeschlossen" toasts or an old failure
+that a later success superseded
+([ADR-0039](adr/adr-0039-import-progress-restore.md)).
 
 For a terminal batch, the shared "ohne Kategorie" count appears in the
 completed pill, the active card and the history row, and the completion toast
 includes it too. It is computed as `labelsTotal − labelsDone`, i.e. failed
 **and** exhausted-pending rows; a batch with 7 done, 1 failed and 2
-exhausted-pending rows reads "3 ohne Kategorie" everywhere it is shown.
+exhausted-pending rows reads "3 Zeilen ohne Kategorie" everywhere it is
+shown (and "1 Zeile ohne Kategorie" in the singular).
+
+Failed batches translate the known persisted parser/job/upload messages
+(restart sentinel, missing preamble/column, invalid row, unassignable account,
+empty/oversized upload, internal error) to German in `lib/import/format.ts`;
+an unrecognized technical message falls back to a generic German sentence
+(the detail stays in the server log). Terminal pill/card summaries also append
+the outcome's relative age; the history timestamp is labeled "Erstellt" and a
+terminal row shows "Beendet <time>", so neither is mistaken for the other.
 
 Outcomes are recorded in `localStorage` under a per-identity key
 (`geldlage.import.acknowledged.<storageId>`) as `{version: 1, savedAt, batches}`, where
@@ -419,16 +433,30 @@ the same data falls back to `sessionStorage`; both copies carry a `savedAt`
 and reads prefer the newer one, which at least survives reloads in that tab.
 Keeping one marker per batch (rather than a single slot) means acknowledging
 an older batch later cannot clobber a newer batch's marker and replay its
-toast.
+toast. The stores are bounded: the newest 25 acknowledgments and the newest 50
+persisted dismissals are kept, so an extremely long-lived browser can replay
+an outcome or resurface a dismissal older than those caps. Reads treat a
+marker/epoch at the same or a newer timestamp as covering an older snapshot
+and only a higher run epoch as new; an explicit "Fortschritt anzeigen" clears
+the entry for both tabs.
+
+Deleting a label or applying a label rule re-points owning completed batches
+to `labeling`; the labels page invalidates the `["import"]`/`["imports"]`
+queries, so a terminal pill that had stopped polling resumes in the current
+tab and the next completion announces as a new run instead of only after a
+reload.
 
 Dismissing the pill hides only that batch, not a different discovered import
-that is still running. The X is a hide, not a cancel: its tooltip says the
-import keeps running, and the imports history row for an active batch that is not already visible
-offers **"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
-in-memory one) and brings the pill back. An active batch's dismissal is
-persisted per identity (`geldlage.import.dismissed.<storageId>`,
-`{version: 1, savedAt, entries}`) as the batch id plus its `completedAt` completion
-epoch. Stage transitions do not change that epoch, so a dismissal survives
+that is still running. The active control is a minimize (minus) button, not a
+cancel X, and hiding it confirms "Import läuft weiter" so a touch user who
+never sees the title is not misled; a terminal hint keeps the X. The imports
+history row for an active batch that is not already visible offers
+**"Fortschritt anzeigen"**, which clears the persisted dismissal (and the
+in-memory one), moves keyboard focus to the restored pill, and brings it back. An
+active batch's dismissal is persisted per identity
+(`geldlage.import.dismissed.<storageId>`, `{version: 1, savedAt, entries}`) as
+the batch id plus its `completedAt` completion epoch. Stage transitions do not
+change that epoch, so a dismissal survives
 reloads while the same run (including the re-point that follows a completion)
 continues; when the run completes again the epoch advances, so a later
 re-pointed run shows after a reload (the in-memory hide still applies in the
@@ -445,24 +473,32 @@ visible) so the eventual completion/failure toast still fires; for a batch
 stuck in `labeling` that means one 1 Hz request until the worker drains it or
 the tab closes. Only the known active stages (`parsing`/`importing`/`labeling`)
 poll at 1 Hz; an unknown persisted status is rendered verbatim and stops the
-loop. Locally started batches stay observed for the rest of the tab session
-even after a newer local import replaces them. A discovered batch that
+loop. Up to 25 locally started batches stay observed for the rest of the tab
+session even after a newer local import replaces them (the oldest is evicted);
+in practice single-flight keeps the active set tiny. A discovered batch that
 finishes while a local batch currently owns the pill is toasted and its
 terminal card is suppressed; if the local pill was already dismissed, the
 discovered batch is the visible pill and its terminal summary stays until the
 user dismisses it.
 
-**Accessibility/layering**: the pill is a labeled `region` with a visually
-hidden polite status that announces the filename + stage on discovery and on
-active-stage changes (never on the 1 Hz counters; terminal outcomes are
-toast-only so they are not announced twice), both progress bars have accessible
-names, the dismiss control is labeled (an active batch's label includes
-"Import läuft weiter"), and each history-row restore button names the batch
-file it re-opens. It sits at `z-30` — below dialogs/sheets and the
-full-screen mobile agent dock (`z-50`), above page content — so a restored
-pill cannot cover a chat composer or dialog controls. The toast stack lifts
-above a visible pill (bottom offset 190px) so a completion toast cannot cover
-the pill's summary on a narrow screen.
+**Accessibility/layering**: the pill is a labeled, focusable
+(`tabIndex={-1}`) `region` with a visually hidden polite status that announces
+the filename + stage on discovery and on active-stage changes (never on the
+1 Hz counters; terminal outcomes are toast-only so they are not announced
+twice). Both progress bars have accessible names, the dismiss control is
+labeled (an active batch's label includes "Import läuft weiter") and is 32px
+instead of the old 24px target. Each history-row restore button names the
+batch file it re-opens, focuses the restored pill, and hiding the pill moves
+focus to that restore control when the imports row is on screen. The pill sits
+at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
+(`z-50`), above page content. On desktop it centers over the page column, not
+the viewport: the dock publishes its rendered width as `--agent-dock-width`
+and the pill subtracts it (and caps its own width) so it cannot cover the chat
+composer. The pill publishes its measured height as `--import-pill-height`;
+the toast stack lifts by that height plus a gap and `<main>` reserves the same
+bottom space, so a wrapped, zoomed or error-heavy pill does not cover the last
+row or have a toast overlap its summary. Sonner's own container is labeled
+"Benachrichtigungen".
 
 ## Header nav & session chip
 

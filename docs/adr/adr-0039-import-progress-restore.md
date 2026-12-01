@@ -17,8 +17,9 @@ problem is discovery, not progress transport.
 
 1. **One page-load bootstrap endpoint.** `GET /api/imports/current` returns
    the session identity's newest `parsing`/`importing`/`labeling` batch, plus
-   the newest 10 `completed`/`failed` outcomes from the last 24 hours (newest
-   first, deterministic `id` tie-break). Every row is decorated with live
+   the newest 10 `completed`/`failed` outcomes whose `updatedAt` (when the
+   outcome became final) is in the last 24 hours, newest first with a
+   deterministic `id` tie-break. Every row is decorated with live
    label counters from **one** grouped read; the endpoint runs on every full
    page load because the provider is mounted in the root layout. It returns no
    cutoff for active batches: a stuck `labeling` batch must still restore.
@@ -35,7 +36,9 @@ problem is discovery, not progress transport.
      a newer one. A re-pointed batch (label deletion/rule apply flips it back
      to `labeling`) gets a newer marker and announces its next completion
      again. Writes are read-merge-write, keeping the newer marker when two
-     tabs advanced the same batch. Written to `localStorage` and mirrored to
+     tabs advanced the same batch; reads treat a marker at the same or a newer
+     timestamp as already acknowledging an older snapshot. The store keeps the
+     newest 25 markers. Written to `localStorage` and mirrored to
      `sessionStorage`; both copies carry `savedAt` and reads prefer the newer
      one, covering private mode and a quota-blocked localStorage write.
    - `geldlage.import.dismissed.<storageId>` — `{version: 1, savedAt, entries}`.
@@ -50,28 +53,42 @@ problem is discovery, not progress transport.
      batch is never restored as an active card, and a terminal dismissal is not
      persisted, so a later re-point is visible after a reload. Within the
      current tab session the in-memory dismissal still hides the batch,
-     including a re-point, as it does for any dismissal. The imports history row for an active batch that is not already visible
-     offers a **"Fortschritt anzeigen"** control that removes the persisted entry (and
-     the in-memory dismissal) and re-opens the pill; the X's tooltip states
-     that the import keeps running. Cross-tab writes keep the higher
-     `completedAt` epoch, so a stale tab cannot resurrect a batch another tab
-     already dismissed for a newer run.
+     including a re-point, as it does for any dismissal. The store keeps the
+     newest 50 entries. The imports history row for an active batch that is
+     not already visible offers a **"Fortschritt anzeigen"** control that
+     removes the persisted entry (and the in-memory dismissal), focuses the
+     pill, and re-opens it. The active control is a minimize (minus) button
+     that confirms "Import läuft weiter"; only a terminal hint uses the close
+     X. Cross-tab writes keep the higher `completedAt` epoch, reads treat a
+     persisted epoch as covering the same or an older snapshot, and only a
+     higher live epoch as a new run, so a stale tab cannot resurrect a batch
+     another tab already dismissed for a newer run (an explicit "Fortschritt
+     anzeigen" still clears it).
 
 3. **Announcement policy.** A browser with an existing ack store announces
    every unacknowledged outcome in the window, oldest first; toasts for outcomes
    older than a minute carry the outcome's relative age so a stale outcome is
-   not mistaken for a live one, whichever path surfaced it. A first visit (no store yet) silently acknowledges the history
-   and surfaces only the newest outcome when it is a failure, so a new device
-   does not replay stale success toasts. A freshly loaded page writes an empty
-   store so the next completion is not mistaken for a first visit.
+   not mistaken for a live one, whichever path surfaced it. A first visit (no
+   store yet) silently acknowledges the history and surfaces only the newest
+   outcome when it is a failure, so a new device does not replay stale success
+   toasts; the comparison includes a terminal this tab observed live before
+   the bootstrap response, so an older failure cannot follow it. A freshly
+   loaded page writes an empty store so the next completion is not mistaken
+   for a first visit.
 
-4. **Observation, not just display.** Every locally started batch stays
-   observed for the tab session, and the discovered batch is observed
-   independently. Dismissing the pill does not stop its 1 Hz poll, so a
+4. **Observation, not just display.** Up to 25 locally started batches stay
+   observed for the tab session (the oldest is evicted; single-flight keeps
+   the active set tiny), and the discovered batch is observed independently.
+   A row that 404s is dropped instead of leaving an invisible active pill.
+   Dismissing the pill does not stop its 1 Hz poll, so a
    completion/failure still toasts after dismissal or after a newer local
    import replaced it. A terminal card for a discovered batch that finishes
    while a local batch currently owns the pill is suppressed; if no local
-   batch owns the pill, the terminal summary stays until dismissed.
+   batch owns the pill, the terminal summary stays until dismissed. A
+   terminal query has stopped polling, so the labels page invalidates the
+   import queries when a label/rule change can re-point a completed batch;
+   the query then sees `labeling` again and resumes its 1 Hz poll in the
+   current tab.
 
 ## Alternatives considered
 
@@ -95,9 +112,12 @@ problem is discovery, not progress transport.
   labeling batch is visible; no server-side per-user UI state; the bootstrap
   adds one grouped counter query plus two bounded ordered reads per page load.
 - Negative: acknowledgments/dismissals are per browser, not synced across
-  devices; storage unavailability degrades to per-tab dedupe; changing
-  `OIDC_ISSUER_URL` starts a fresh namespace (acks/dismissals reset once);
-  a stuck batch keeps polling at 1 Hz while a tab is visible until it drains
-  or the tab closes; only the newest active batch is shown when several
-  coexist (an older labeling run's in-session completion is announced on the
-  next full load if still inside the outcome window).
+  devices; storage unavailability degrades to in-memory dedupe for the current
+  tab session; the ack/dismissal stores keep only the newest 25/50 entries, so
+  an extremely long-lived browser can replay an outcome or resurface a
+  dismissal older than those caps; changing `OIDC_ISSUER_URL` starts a fresh
+  namespace (acks/dismissals reset once); a stuck batch keeps polling at 1 Hz
+  while a tab is visible until it drains or the tab closes; only the newest
+  active batch is shown when several coexist (an older labeling run's
+  in-session completion is announced on the next full load if still inside the
+  outcome window).

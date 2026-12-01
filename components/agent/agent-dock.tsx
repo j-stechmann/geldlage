@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
  */
 export function AgentDock() {
   const { open, width } = usePanelState()
+  const asideRef = useRef<HTMLElement>(null)
   // Read the breakpoint synchronously on first render, not in an effect:
   // with the panel persisted open, a mobile visitor would otherwise paint
   // the docked <aside> once before matchMedia flips post-paint. Safe even
@@ -40,6 +41,36 @@ export function AgentDock() {
     return () => mq.removeEventListener("change", apply)
   }, [])
 
+  // Publish the *rendered* dock width (including the max-w viewport cap and
+  // live drag previews) so viewport-fixed overlays — the import pill — can
+  // center over the remaining page column instead of the chat composer.
+  useEffect(() => {
+    if (typeof document === "undefined") return
+    const root = document.documentElement
+    if (!open || !isDesktop) {
+      root.style.removeProperty("--agent-dock-width")
+      return
+    }
+    const el = asideRef.current
+    if (!el) return
+    const update = () => {
+      root.style.setProperty(
+        "--agent-dock-width",
+        `${Math.ceil(el.getBoundingClientRect().width)}px`
+      )
+    }
+    update()
+    if (typeof ResizeObserver === "undefined") {
+      return () => root.style.removeProperty("--agent-dock-width")
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty("--agent-dock-width")
+    }
+  }, [open, isDesktop])
+
   if (!open) return null
 
   // ONE root element for both breakpoints: swapping <div> ↔ <aside> at
@@ -50,6 +81,7 @@ export function AgentDock() {
   // AgentChat and its streaming state survive the crossing.
   return (
     <aside
+      ref={asideRef}
       data-slot="agent-dock"
       style={isDesktop ? { width } : undefined}
       className={

@@ -308,21 +308,23 @@ describe("GET /api/imports/current", () => {
   })
 
   it("filters outcomes by when they became final, not by creation time", async () => {
-    // Created recently but finished >24 h ago: excluded. Created long ago but
-    // finished inside the window: included. Only `updatedAt` matters.
-    seedBatch(
-      userA,
-      "recent-created-stale-outcome",
-      "completed",
-      "2026-02-01T12:00:00.000Z",
-      "2026-01-30T10:00:00.000Z"
-    )
+    // A row created before the 24 h cutoff but finished inside it must be
+    // included; a row whose whole lifetime predates the cutoff is excluded.
+    // (`updatedAt` is never allowed to precede `createdAt`, so the old fixture
+    // that finished before it was created was not a reachable state.)
     seedBatch(
       userA,
       "old-created-recent-outcome",
       "failed",
       "2026-01-15T10:00:00.000Z",
       "2026-02-01T10:00:00.000Z"
+    )
+    seedBatch(
+      userA,
+      "old-created-stale-outcome",
+      "completed",
+      "2026-01-20T10:00:00.000Z",
+      "2026-01-25T10:00:00.000Z"
     )
 
     const res = await getCurrentImport(
@@ -418,6 +420,22 @@ describe("GET /api/imports/current", () => {
       importStorageNamespace({ iss: TEST_ISSUER, sub: "other-subject" })
     ).not.toBe(storageIdA)
     expect(storageIdA).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it("breaks history creation-time ties deterministically", async () => {
+    seedBatch(userA, "tie-a", "completed", "2026-02-01T10:00:00.000Z")
+    seedBatch(userA, "tie-b", "failed", "2026-02-01T10:00:00.000Z")
+
+    const res = await getHistory(
+      await authedRequest("http://test/api/imports/history", userA)
+    )
+    const body = await res.json()
+
+    // Same millisecond: `id DESC` keeps the page order stable across polls.
+    expect(body.batches.map((b: { id: string }) => b.id)).toEqual([
+      "tie-b",
+      "tie-a",
+    ])
   })
 
   it("decorates the history payload with live counters and the full row", async () => {

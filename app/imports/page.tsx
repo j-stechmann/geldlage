@@ -17,7 +17,13 @@ import { Badge } from "@/components/ui/badge"
 import { useActiveImport } from "@/components/active-import-provider"
 import { cn } from "@/lib/utils"
 import { apiFetch } from "@/lib/api-fetch"
-import { duplicateLabel, importErrorText, rowsLabel } from "@/lib/import/format"
+import {
+  duplicateLabel,
+  importErrorText,
+  importOutcomeAge,
+  missingCategoryLabel,
+  rowsLabel,
+} from "@/lib/import/format"
 import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
 import {
   importHistoryStatusLabel,
@@ -50,12 +56,12 @@ function ImportDropzone() {
         toast.error("Es läuft bereits ein Import.")
       } else {
         toast.error("Import fehlgeschlagen", {
-          description: data.error ?? data.message ?? `HTTP ${res.status}`,
+          description: importErrorText(data.error ?? data.message ?? null),
         })
       }
-    } catch (err) {
+    } catch {
       toast.error("Import fehlgeschlagen", {
-        description: err instanceof Error ? err.message : "Netzwerkfehler",
+        description: "Netzwerkfehler. Bitte erneut versuchen.",
       })
     } finally {
       setIsUploading(false)
@@ -132,7 +138,9 @@ function RetryLabelingButton() {
           if (res.status === 202) {
             if ((data.queued ?? 0) > 0) {
               toast.success(
-                `Kategorisierung erneut eingeplant: ${data.queued} Transaktionen`,
+                `Kategorisierung erneut eingeplant: ${data.queued} ${
+                  data.queued === 1 ? "Transaktion" : "Transaktionen"
+                }`,
                 { description: "Die Verarbeitung läuft im Hintergrund." }
               )
             } else {
@@ -170,13 +178,17 @@ function ActiveImportCard() {
   const terminal = isTerminalImportStatus(batch.status)
   const labelProgress = importProgressPercent(
     batch.labelsDone + batch.labelsFailed,
-    batch.labelsTotal
+    batch.labelsTotal,
+    false
   )
   const rowProgress = importProgressPercent(
     batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated,
-    batch.rowsTotal
+    batch.rowsTotal,
+    false
   )
   const missing = missingLabelCount(batch)
+  const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
+  const ageSuffix = age ? ` · ${age}` : ""
 
   return (
     <Card>
@@ -197,9 +209,10 @@ function ActiveImportCard() {
         </div>
         <CardDescription>
           {rowsLabel(batch.rowsTotal)} · {batch.rowsImported} neu ·{" "}
-          {duplicateLabel(batch.rowsDuplicate)} · {batch.rowsUpdated}{" "}
-          aktualisiert
-          {terminal && missing > 0 ? ` · ${missing} ohne Kategorie` : ""}
+          {duplicateLabel(batch.rowsDuplicate)}
+          {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
+          {terminal && missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""}
+          {ageSuffix}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -208,7 +221,7 @@ function ActiveImportCard() {
             {batch.rowsTotal > 0 && (
               <div>
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                  <span>Speichern</span>
+                  <span>Zeilen</span>
                   <span>
                     {batch.rowsImported +
                       batch.rowsDuplicate +
@@ -216,7 +229,7 @@ function ActiveImportCard() {
                     /{batch.rowsTotal}
                   </span>
                 </div>
-                <Progress value={rowProgress} aria-label="Speichern" />
+                <Progress value={rowProgress} aria-label="Zeilen" />
               </div>
             )}
             {batch.labelsTotal > 0 && (
@@ -279,16 +292,23 @@ function HistoryTable() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{b.fileName}</p>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
-                    {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)} ·{" "}
-                    {b.rowsUpdated} aktualisiert
+                    Erstellt {new Date(b.createdAt).toLocaleString("de-DE")} ·{" "}
+                    {b.rowsImported} neu · {duplicateLabel(b.rowsDuplicate)}
+                    {b.rowsUpdated > 0
+                      ? ` · ${b.rowsUpdated} aktualisiert`
+                      : ""}
                     {isTerminalImportStatus(b.status) &&
                     missingLabelCount(b) > 0
-                      ? ` · ${missingLabelCount(b)} ohne Kategorie`
+                      ? ` · ${missingCategoryLabel(missingLabelCount(b))}`
+                      : ""}
+                    {isTerminalImportStatus(b.status)
+                      ? ` · Beendet ${new Date(b.updatedAt).toLocaleString(
+                          "de-DE"
+                        )}`
                       : ""}
                   </p>
-                  {b.error && (
-                    <p className="mt-1 text-xs text-destructive">
+                  {(b.status === "failed" || b.error) && (
+                    <p className="mt-1 text-xs break-words text-destructive">
                       {importErrorText(b.error)}
                     </p>
                   )}
@@ -297,10 +317,18 @@ function HistoryTable() {
                   {!isTerminalImportStatus(b.status) &&
                     b.id !== activeBatchId && (
                       <Button
+                        id={`import-restore-${b.id}`}
                         variant="ghost"
                         size="sm"
                         aria-label={`Fortschritt anzeigen: ${b.fileName}`}
-                        onClick={() => showBatch(b.id)}
+                        onClick={() => {
+                          showBatch(b.id)
+                          requestAnimationFrame(() => {
+                            document
+                              .getElementById("import-progress-pill")
+                              ?.focus()
+                          })
+                        }}
                       >
                         Fortschritt anzeigen
                       </Button>

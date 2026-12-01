@@ -1,7 +1,7 @@
 "use client"
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { ThemeProvider } from "@/components/theme-provider"
 import { DragDropProvider } from "@/components/drag-drop-provider"
 import {
@@ -12,10 +12,24 @@ import { ImportProgressPill } from "@/components/import-progress-pill"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
-/** Keep completion toasts above the progress pill (full-width on mobile). */
+/** Keep completion toasts above the measured progress pill. */
 function AppToaster() {
   const { activeBatchId } = useActiveImport()
-  const offset = activeBatchId ? { bottom: 190, right: 16 } : undefined
+  // Stable identity: the provider re-renders on every 1 Hz counter poll, and a
+  // freshly allocated offset would churn Sonner's props without changing them.
+  // The CSS variable is published by the pill's ResizeObserver, so a wrapped
+  // or zoomed pill lifts the toasts by its real height (184px until measured,
+  // matching the old fixed offset).
+  const offset = useMemo(
+    () =>
+      activeBatchId
+        ? {
+            bottom: "calc(var(--import-pill-height, 184px) + 16px)",
+            right: 16,
+          }
+        : undefined,
+    [activeBatchId]
+  )
   return (
     <Toaster
       richColors

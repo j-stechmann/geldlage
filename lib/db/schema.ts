@@ -57,7 +57,7 @@ export const importBatches = sqliteTable(
       .notNull()
       .references(() => users.id),
     accountId: integer("account_id").references(() => accounts.id),
-    /** parsing | importing | labeling | completed | failed */
+    /** One of `IMPORT_STATUSES` (lib/contracts/imports.ts). */
     status: text("status").notNull().default("parsing"),
     error: text("error"),
     snapshotDate: text("snapshot_date"),

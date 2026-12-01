@@ -16,4 +16,11 @@ describe("importProgressPercent", () => {
     expect(importProgressPercent(999, 1000)).toBe(99)
     expect(importProgressPercent(1000, 1000)).toBe(100)
   })
+
+  it("stays at 99 for a fully processed batch that is still active", () => {
+    // All rows can be labeled/failed one tick before the worker marks the
+    // batch `completed`; the active bar must not read 100 %.
+    expect(importProgressPercent(1000, 1000, false)).toBe(99)
+    expect(importProgressPercent(1001, 1000, false)).toBe(99)
+  })
 })

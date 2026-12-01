@@ -4,6 +4,7 @@ import * as React from "react"
 import { toast } from "sonner"
 import { useActiveImport } from "@/components/active-import-provider"
 import { apiFetch } from "@/lib/api-fetch"
+import { importErrorText } from "@/lib/import/format"
 
 interface DragDropContextValue {
   isDragging: boolean
@@ -57,12 +58,12 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
           })
         } else {
           toast.error("Import fehlgeschlagen", {
-            description: data.error ?? data.message ?? `HTTP ${res.status}`,
+            description: importErrorText(data.error ?? data.message ?? null),
           })
         }
-      } catch (err) {
+      } catch {
         toast.error("Upload fehlgeschlagen", {
-          description: (err as Error).message,
+          description: "Netzwerkfehler. Bitte erneut versuchen.",
         })
       } finally {
         setIsUploading(false)

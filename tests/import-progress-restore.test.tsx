@@ -10,10 +10,15 @@ import {
 import type { ImportBatchRow } from "@/lib/contracts/imports"
 import { ImportProgressPill } from "@/components/import-progress-pill"
 import ImportsPage from "@/app/imports/page"
+import LabelsPage from "@/app/labels/page"
 import {
   emptyAckStore,
+  isAcknowledged,
+  isDismissedByEntry,
   mergeAckStores,
+  readDismissed,
   withAcknowledged,
+  writeDismissed,
 } from "@/lib/import/browser-store"
 import {
   renderWithQuery,
@@ -187,6 +192,9 @@ describe("import progress discovery", () => {
 
   it("includes missing-category and age context in a replayed completion toast", async () => {
     const success = vi.spyOn(toast, "success")
+    vi.spyOn(Date, "now").mockReturnValue(
+      Date.parse("2026-01-01T12:00:00.000Z")
+    )
     seedAcks(ACK_KEY_1)
     const completed = batch({
       status: "completed",
@@ -204,8 +212,8 @@ describe("import progress discovery", () => {
 
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     const description = success.mock.calls[0]?.[1]?.description ?? ""
-    expect(description).toContain("3 ohne Kategorie")
-    expect(description).toContain("vor ")
+    expect(description).toContain("3 Zeilen ohne Kategorie")
+    expect(description).toContain("vor 2 Std.")
   })
 
   it("does not announce a terminal outcome through the live region", async () => {
@@ -316,7 +324,7 @@ describe("import progress discovery", () => {
     fireEvent.click(screen.getByText("start"))
     expect(
       await screen.findByText(
-        "Der Import wurde durch einen Serverneustart unterbrochen."
+        /Der Import wurde durch einen Serverneustart unterbrochen\./
       )
     ).toBeInTheDocument()
   })
@@ -400,6 +408,143 @@ describe("import progress discovery", () => {
         name: "Fortschritt anzeigen: pending.csv",
       })
     ).toBeInTheDocument()
+  })
+
+  it("re-opens the pill from the history restore control", async () => {
+    const active = batch({
+      id: "pending",
+      fileName: "pending.csv",
+      status: "labeling",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: null }],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/pending", json: active },
+      { url: "/api/imports/history", json: { batches: [active] } },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import", active.id])).toBeTruthy()
+    )
+    // The dismissal hides the pill, so only the history row can bring it back.
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Fortschritt anzeigen: pending.csv",
+      })
+    )
+
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe("import-progress-pill")
+    )
+    await waitFor(() => {
+      const store = JSON.parse(
+        localStorage.getItem(DISMISSED_KEY_1) ?? '{"entries":[]}'
+      ) as { entries: Array<{ id: string }> }
+      expect(store.entries.some((entry) => entry.id === active.id)).toBe(false)
+    })
+  })
+
+  it("shows a dismissible loading pill while a local batch row is fetched", async () => {
+    const active = batch({ id: "local" })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/local", json: active, gate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    expect(
+      await screen.findByText("Import-Fortschritt wird geladen…")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /Import-Fortschritt ausblenden/ })
+    ).toBeInTheDocument()
+
+    release()
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+  })
+
+  it("drops a discovered batch whose row vanished instead of leaving it active", async () => {
+    const active = batch()
+
+    function Probe() {
+      const { activeBatchId } = useActiveImport()
+      return createElement("span", null, activeBatchId ? "active" : "idle")
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      {
+        url: "/api/imports/batch-1",
+        status: 404,
+        json: { error: "not_found" },
+      },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Probe),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(["import", active.id])?.data).toBeNull()
+    )
+    expect(await screen.findByText("idle")).toBeInTheDocument()
+    expect(
+      screen.queryByText("Import-Fortschritt wird geladen…")
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
   })
 
   it("treats a corrupt dismissal store as no dismissals", async () => {
@@ -498,7 +643,9 @@ describe("import progress discovery", () => {
     renderProvider()
 
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
-    expect(failure.mock.calls[0]?.[1]?.description).toContain("newer failure")
+    expect(failure.mock.calls[0]?.[1]?.description).toContain(
+      "Der Import ist fehlgeschlagen"
+    )
     expect(failure.mock.calls[0]?.[1]?.description).toContain("new-failure.csv")
     expect(success).not.toHaveBeenCalled()
     expect(storedAcks()?.batches[oldSuccess.id]).toBe(marker(oldSuccess))
@@ -612,7 +759,9 @@ describe("import progress discovery", () => {
     const first = renderProvider()
 
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
-    expect(failure.mock.calls[0]?.[1]?.description).toContain("older failed")
+    expect(failure.mock.calls[0]?.[1]?.description).toContain(
+      "Der Import ist fehlgeschlagen"
+    )
     expect(failure.mock.calls[0]?.[1]?.description).toContain("older.csv")
     expect(
       await screen.findByText("Kategorien werden ermittelt…")
@@ -875,6 +1024,9 @@ describe("import progress discovery", () => {
     // persisted-dismissal restore, instead of passing on the initial empty
     // render.
     localStorage.removeItem(ACK_KEY_1)
+    // writeStorage mirrors the store to sessionStorage too; drop both so the
+    // second mount really starts as a fresh browser.
+    sessionStorage.removeItem(ACK_KEY_1)
     stubFetch([
       {
         url: "/api/imports/current",
@@ -1044,7 +1196,7 @@ describe("import progress discovery", () => {
       { url: `/api/imports/${stale.id}`, json: stale },
     ])
 
-    renderWithQuery(
+    const { queryClient } = renderWithQuery(
       createElement(
         ActiveImportProvider,
         null,
@@ -1057,7 +1209,12 @@ describe("import progress discovery", () => {
       expect(storedAcks()).toMatchObject({ version: 1, batches: {} })
     )
     fireEvent.click(screen.getByText("start"))
-    await screen.findByText("umsatz.csv")
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import", stale.id])).toEqual(stale)
+    )
+    // The newer persisted epoch already covers this stale snapshot, so the
+    // pill is hidden even before this tab dismisses it again.
+    expect(screen.queryByText("umsatz.csv")).not.toBeInTheDocument()
     fireEvent.click(screen.getByText("dismiss"))
 
     await waitFor(() => {
@@ -1128,6 +1285,68 @@ describe("import progress discovery", () => {
     expect(failure).not.toHaveBeenCalled()
   })
 
+  it("does not replay an older failure over a newer in-memory completion outside the bootstrap window", async () => {
+    const failure = vi.spyOn(toast, "error")
+    const success = vi.spyOn(toast, "success")
+    const localCompleted = batch({
+      id: "local",
+      status: "completed",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    const olderFailure = batch({
+      id: "older-failure",
+      status: "failed",
+      error: "older failure",
+      updatedAt: "2026-01-01T09:00:00.000Z",
+    })
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        // The bootstrap request was sent before the local import finished, so
+        // its snapshot only contains the older failure.
+        json: discovery({ recentOutcomes: [olderFailure] }),
+        gate,
+      },
+      { url: "/api/imports/local", json: localCompleted },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+
+    release()
+    await waitFor(() =>
+      expect(storedAcks()?.batches[olderFailure.id]).toBe(marker(olderFailure))
+    )
+    expect(storedAcks()?.batches[localCompleted.id]).toBe(
+      marker(localCompleted)
+    )
+    expect(failure).not.toHaveBeenCalled()
+  })
+
   it("keeps a dismissed re-pointed labeling run hidden until it completes again", async () => {
     // Label deletion flips a completed batch back to labeling but keeps its
     // completedAt; a dismissal recorded for that run must keep covering it.
@@ -1163,6 +1382,234 @@ describe("import progress discovery", () => {
     expect(
       screen.queryByText("Kategorien werden ermittelt…")
     ).not.toBeInTheDocument()
+  })
+
+  it("resumes polling and announces again after a terminal batch is re-pointed", async () => {
+    const success = vi.spyOn(toast, "success")
+    const labeling = batch({ status: "labeling" })
+    const completed = batch({
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const rePointed = batch({
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const completedAgain = batch({
+      status: "completed",
+      updatedAt: "2026-01-01T13:00:00.000Z",
+      completedAt: "2026-01-01T13:00:00.000Z",
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: labeling }) },
+      { url: "/api/imports/batch-1", json: completed, once: true },
+      { url: "/api/imports/batch-1", json: rePointed, once: true },
+      { url: "/api/imports/batch-1", json: completedAgain },
+    ])
+
+    const { queryClient } = renderProvider()
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    // The terminal query stopped polling; a label deletion/rule apply makes
+    // the labels page invalidate `["import"]`, which must resume the poll and
+    // announce the next completion as a new run.
+    void queryClient.invalidateQueries({ queryKey: ["import", "batch-1"] })
+
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    })
+    expect(success.mock.calls[1]?.[1]?.description).toContain("umsatz.csv")
+    expect(storedAcks()?.batches["batch-1"]).toBe(marker(completedAgain))
+  })
+
+  it("invalidates and refetches the import from the real labels delete flow", async () => {
+    const active = batch({ id: "batch-1", status: "labeling" })
+    const { calls } = stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+      {
+        url: "/api/labels",
+        json: {
+          labels: [
+            {
+              id: 1,
+              name: "Miete",
+              origin: "manual",
+              usageCount: 1,
+              color: null,
+              ruleCount: 0,
+            },
+          ],
+        },
+      },
+      { url: "/api/labels/1", method: "DELETE", json: { affected: 1 } },
+    ])
+    const batchCalls = () =>
+      calls.filter((call) => call.url.includes("/api/imports/batch-1")).length
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(LabelsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() => expect(batchCalls()).toBe(1))
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Label Miete löschen" })
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Löschen" }))
+
+    // invalidateAll(["import"]/["imports"]) must refetch the stopped terminal
+    // query from the labels page itself, not only from a manual test call.
+    await waitFor(() => expect(batchCalls()).toBeGreaterThan(1))
+  })
+
+  it("hides a stale discovered snapshot behind a newer persisted dismissal", async () => {
+    const stale = batch({
+      status: "labeling",
+      completedAt: "2026-01-01T10:00:00.000Z",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: stale.id, completedAt: "2026-01-01T11:00:00.000Z" }],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: stale }) },
+      { url: "/api/imports/batch-1", json: stale },
+    ])
+
+    const { queryClient } = renderProvider()
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import-current"])).toEqual(
+        discovery({ active: stale })
+      )
+    )
+    // The bootstrap snapshot predates the run another tab dismissed; a stale
+    // tab must not resurrect it.
+    expect(
+      screen.queryByText("Kategorien werden ermittelt…")
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows a live run that advanced past a persisted dismissal", async () => {
+    const snapshot = batch({
+      status: "labeling",
+      completedAt: "2026-01-01T10:00:00.000Z",
+    })
+    const live = batch({
+      status: "labeling",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: snapshot.id, completedAt: "2026-01-01T10:00:00.000Z" }],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: snapshot }) },
+      { url: "/api/imports/batch-1", json: live },
+    ])
+
+    renderProvider()
+
+    // The dismissal covered the snapshot's run; the live row completed again
+    // (a new epoch), so this run shows.
+    expect(
+      await screen.findByText("Kategorien werden ermittelt…")
+    ).toBeInTheDocument()
+  })
+
+  it("hides a locally started batch another tab dismissed for the same run", async () => {
+    const local = batch({ id: "local" })
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: local.id, completedAt: null }],
+      })
+    )
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling("local") },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/local", json: local },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["import", local.id])).toEqual(local)
+    )
+    expect(screen.queryByText("umsatz.csv")).not.toBeInTheDocument()
+  })
+
+  it("does not announce a stale terminal when a newer marker is already persisted", async () => {
+    const success = vi.spyOn(toast, "success")
+    seedAcks(ACK_KEY_1, {
+      batches: { "batch-1": "completed:2026-01-01T12:00:00.000Z" },
+    })
+    const stale = batch({
+      id: "batch-1",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+
+    function Starter() {
+      const { startPolling } = useActiveImport()
+      return createElement(
+        "button",
+        { onClick: () => startPolling(stale.id) },
+        "start"
+      )
+    }
+
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/batch-1", json: stale },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(Starter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    fireEvent.click(screen.getByText("start"))
+    await waitFor(() =>
+      expect(screen.getByText("Import abgeschlossen")).toBeInTheDocument()
+    )
+    expect(success).not.toHaveBeenCalled()
   })
 
   it("shows a batch again when a newer run follows an older dismissal", async () => {
@@ -1275,6 +1722,9 @@ describe("import progress discovery", () => {
 
   it("keeps polling a dismissed locally started batch and still announces completion", async () => {
     const success = vi.spyOn(toast, "success")
+    vi.spyOn(Date, "now").mockReturnValue(
+      Date.parse("2026-01-01T12:00:00.000Z")
+    )
     const completed = batch({
       id: "local",
       fileName: "local.csv",
@@ -1325,7 +1775,7 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0]?.[1]?.description).toContain("local.csv")
     // A completion surfaced by a (possibly resumed) poll still gets its age.
-    expect(success.mock.calls[0]?.[1]?.description).toContain("vor ")
+    expect(success.mock.calls[0]?.[1]?.description).toContain("vor 1 Std.")
     expect(screen.queryByText("local.csv")).not.toBeInTheDocument()
   })
 
@@ -1994,8 +2444,9 @@ describe("import progress discovery", () => {
     const descriptions = failure.mock.calls.map(
       ([, options]) => options?.description
     )
-    expect(descriptions[0]).toContain("first failed")
-    expect(descriptions[1]).toContain("second failed")
+    expect(descriptions[0]).toContain("Der Import ist fehlgeschlagen")
+    expect(descriptions[1]).toContain("Der Import ist fehlgeschlagen")
+    expect(descriptions[1]).toContain("second.csv")
   })
 
   it("does not replay a newer terminal after an older batch is announced", async () => {
@@ -2235,6 +2686,7 @@ describe("import progress discovery", () => {
 
     first.unmount()
     localStorage.removeItem(ACK_KEY_1)
+    sessionStorage.removeItem(ACK_KEY_1)
     stubFetch([
       { url: "/api/imports/current", json: discovery({ active }) },
       { url: "/api/imports/local", json: active },
@@ -2453,6 +2905,14 @@ describe("import progress discovery", () => {
         version: 1,
       })
     )
+    // The dismissal itself (not just the ack store) survived the remount in
+    // the per-tab fallback.
+    expect(
+      JSON.parse(session.map.get(DISMISSED_KEY_1) ?? "null")
+    ).toMatchObject({
+      version: 1,
+      entries: [{ id: active.id, completedAt: null }],
+    })
     expect(
       screen.queryByText("Kategorien werden ermittelt…")
     ).not.toBeInTheDocument()
@@ -2683,7 +3143,9 @@ describe("import progress discovery", () => {
 
     release()
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
-    expect(failure.mock.calls[0]?.[1]?.description).toContain("prior failure")
+    expect(failure.mock.calls[0]?.[1]?.description).toContain(
+      "Der Import ist fehlgeschlagen"
+    )
     expect(failure.mock.calls[0]?.[1]?.description).toContain("prior.csv")
   })
 })
@@ -2729,5 +3191,74 @@ describe("import browser store", () => {
     expect(store.batches["batch-29"]).toBe(
       marker(batch({ id: "batch-29", status: "completed" }))
     )
+  })
+
+  it("treats a newer marker as acknowledging an older snapshot", () => {
+    const older = batch({
+      id: "batch-a",
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const newer = batch({
+      id: "batch-a",
+      status: "completed",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    const store = withAcknowledged(emptyAckStore(), newer)
+
+    expect(isAcknowledged(store, older)).toBe(true)
+    expect(isAcknowledged(emptyAckStore(), newer)).toBe(false)
+  })
+
+  it("lets a persisted epoch dismiss the same or an older snapshot only", () => {
+    const older = batch({
+      id: "batch-a",
+      completedAt: "2026-01-01T10:00:00.000Z",
+    })
+    const newer = batch({
+      id: "batch-a",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const entries = [{ id: "batch-a", completedAt: newer.completedAt }]
+
+    expect(isDismissedByEntry(entries, newer)).toBe(true)
+    expect(isDismissedByEntry(entries, older)).toBe(true)
+    expect(
+      isDismissedByEntry(
+        [{ id: "batch-a", completedAt: older.completedAt }],
+        newer
+      )
+    ).toBe(false)
+    expect(isDismissedByEntry(entries, batch({ id: "other" }))).toBe(false)
+  })
+
+  it("dedupes a hand-edited dismissal store keeping the highest epoch", () => {
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          { id: "batch-a", completedAt: "2026-01-01T10:00:00.000Z" },
+          { id: "batch-a", completedAt: "2026-01-01T12:00:00.000Z" },
+          { id: "batch-b", completedAt: null },
+        ],
+      })
+    )
+
+    expect(readDismissed(STORAGE_ID_1)).toEqual([
+      { id: "batch-a", completedAt: "2026-01-01T12:00:00.000Z" },
+      { id: "batch-b", completedAt: null },
+    ])
+  })
+
+  it("evicts the oldest persisted dismissals beyond the bounded capacity", () => {
+    for (let i = 0; i < 55; i++) {
+      writeDismissed(STORAGE_ID_1, [{ id: `batch-${i}`, completedAt: null }])
+    }
+
+    const entries = readDismissed(STORAGE_ID_1) ?? []
+    expect(entries).toHaveLength(50)
+    expect(entries[0]?.id).toBe("batch-5")
+    expect(entries.at(-1)?.id).toBe("batch-54")
   })
 })

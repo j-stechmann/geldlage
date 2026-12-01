@@ -131,7 +131,9 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
     ) {
       return null
     }
-    const entries: DismissedEntry[] = []
+    // Dedupe by id, keeping the highest epoch: a corrupt/hand-edited store
+    // must not shadow a newer dismissal with an older duplicate entry.
+    const byId = new Map<string, DismissedEntry>()
     for (const item of store.entries) {
       if (
         !item ||
@@ -148,12 +150,17 @@ function parseDismissed(raw: string | null): DismissedEntry[] | null {
       ) {
         continue
       }
-      entries.push({
-        id: (item as { id: string }).id,
-        completedAt: completedAt ?? null,
-      })
+      const id = (item as { id: string }).id
+      const entry: DismissedEntry = { id, completedAt: completedAt ?? null }
+      const existing = byId.get(id)
+      if (
+        !existing ||
+        (entry.completedAt ?? "") >= (existing.completedAt ?? "")
+      ) {
+        byId.set(id, entry)
+      }
     }
-    return entries
+    return [...byId.values()]
   } catch {
     return null
   }
@@ -169,7 +176,12 @@ export function isDismissedByEntry(
 ): boolean {
   const entry = entries.find((candidate) => candidate.id === batch.id)
   if (!entry) return false
-  return entry.completedAt === (batch.completedAt ?? null)
+  // A persisted epoch covers every snapshot at the same or an older epoch:
+  // another tab may have dismissed a run this tab has not polled yet, and a
+  // stale tab must not resurrect it. A snapshot at a *higher* epoch is a
+  // newer run and shows again. `null` (a never-completed first run) sorts
+  // before every real ISO timestamp.
+  return (entry.completedAt ?? "") >= (batch.completedAt ?? "")
 }
 
 export function writeDismissed(
@@ -226,7 +238,13 @@ export function isAcknowledged(
   store: AckStore,
   batch: ImportBatchRow
 ): boolean {
-  return store.batches[batch.id] === markerFor(batch)
+  const stored = store.batches[batch.id]
+  // A marker at the same or a newer transition covers this (possibly stale)
+  // snapshot: another tab may already have acknowledged the newer run, and
+  // replaying the older transition after it would be a backwards toast.
+  return (
+    stored !== undefined && markerTime(stored) >= markerTime(markerFor(batch))
+  )
 }
 
 /** Keep the most recently acknowledged markers up to MAX_TRACKED_BATCHES. */
@@ -278,7 +296,9 @@ export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
       batches[id] = marker
     }
   }
-  return { version: ACK_STORE_VERSION, batches }
+  // Keep the capacity an invariant of the store API, not only of callers that
+  // happen to go through `withAcknowledged`/`writeAckStore`.
+  return trimBatches(batches)
 }
 
 function parseAckStore(raw: string | null): AckStore | null {

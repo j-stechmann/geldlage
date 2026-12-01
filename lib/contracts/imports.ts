@@ -17,6 +17,28 @@ export const IMPORT_STATUSES = [
 
 export type ImportStatus = (typeof IMPORT_STATUSES)[number]
 
+/** In-flight stages: the bootstrap resumes the newest batch in one of these. */
+export const ACTIVE_IMPORT_STATUSES = [
+  "parsing",
+  "importing",
+  "labeling",
+] as const satisfies readonly ImportStatus[]
+
+/** Final stages: the bootstrap replays the newest ones as outcomes. */
+export const TERMINAL_IMPORT_STATUSES = [
+  "completed",
+  "failed",
+] as const satisfies readonly ImportStatus[]
+
+/**
+ * Startup recovery only touches the in-flight import job stages; `labeling`
+ * is deliberately excluded so the worker can resume it (ADR-0011).
+ */
+export const STUCK_IMPORT_STATUSES = [
+  "parsing",
+  "importing",
+] as const satisfies readonly ImportStatus[]
+
 /**
  * How many completed/failed outcomes the bootstrap replays, newest first.
  * Must stay below the client's per-batch acknowledgment capacity
@@ -50,7 +72,10 @@ export interface ImportBatchRow {
   labelsFailed: number
   createdAt: string
   updatedAt: string
-  /** Last completion epoch; `null` while the first run is still active. */
+  /**
+   * Last completion epoch. `null` until the batch first completes; a failed
+   * run never completes, and a re-pointed run keeps the previous epoch.
+   */
   completedAt: string | null
 }
 

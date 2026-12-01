@@ -738,6 +738,9 @@ export function migrateSchema(db: Db) {
   `)
   // Superseded by the user+timestamp indexes: a status prefix cannot satisfy
   // the ORDER BY across an IN list, and these never carried their own reads.
+  // The names only exist in dev DBs that ran an intermediate build of this
+  // unreleased feature (no released schema has them); dropping them keeps
+  // those DBs from paying the write amplification forever.
   db.run(`DROP INDEX IF EXISTS import_batches_user_status_created_idx`)
   db.run(`DROP INDEX IF EXISTS import_batches_user_status_updated_idx`)
   db.run(

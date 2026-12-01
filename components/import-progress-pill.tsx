@@ -1,21 +1,73 @@
 "use client"
 
-import { useEffect, useRef } from "react"
-import { X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef } from "react"
+import { Minus, X } from "lucide-react"
+import { toast } from "sonner"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useActiveImport } from "@/components/active-import-provider"
-import { duplicateLabel, importErrorText } from "@/lib/import/format"
+import {
+  duplicateLabel,
+  importErrorText,
+  importOutcomeAge,
+  missingCategoryLabel,
+} from "@/lib/import/format"
 import { importProgressPercent, missingLabelCount } from "@/lib/import/progress"
-import { importStageLabel, isTerminalImportStatus } from "@/lib/import/status"
+import {
+  importStageLabel,
+  isPollableImportStatus,
+  isTerminalImportStatus,
+} from "@/lib/import/status"
 
+/**
+ * Fixed bottom-center progress pill. It is deliberately viewport-fixed (the
+ * root providers are outside `<main>`, whose `@container` would otherwise make
+ * it a scrolling containing block), but it must stay out of the desktop agent
+ * dock: `--agent-dock-width` is published by the dock and subtracted here so
+ * the pill centers over the remaining page column.
+ *
+ * The pill also publishes its measured height as `--import-pill-height`; the
+ * toast stack lifts by it and `<main>` reserves the same bottom space, so a
+ * wrapped/zoomed pill neither covers the composer nor hides the last row.
+ */
 export function ImportProgressPill() {
-  const { batch, clearActive } = useActiveImport()
+  const { batch, activeBatchId, clearActive } = useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
   const batchId = batch?.id
   const batchStatus = batch?.status
   const fileName = batch?.fileName
+
+  const pillStyle = useMemo<React.CSSProperties>(
+    () => ({
+      left: "calc(50% - var(--agent-dock-width, 0px) / 2)",
+      width: "min(26rem, calc(100vw - 2rem - var(--agent-dock-width, 0px)))",
+    }),
+    []
+  )
+
+  // Publish the live height for the toast offset and the main bottom padding.
+  // React 19 ref cleanup runs when the node unmounts (status switch, dismiss).
+  const setPillNode = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const root = document.documentElement
+    const update = () => {
+      root.style.setProperty(
+        "--import-pill-height",
+        `${Math.ceil(node.getBoundingClientRect().height)}px`
+      )
+    }
+    update()
+    if (typeof ResizeObserver === "undefined") {
+      return () => root.style.removeProperty("--import-pill-height")
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty("--import-pill-height")
+    }
+  }, [])
 
   // Announce discovery and stage changes, never the 1 Hz counter updates.
   // The live region is inserted empty; writing text after mount guarantees a
@@ -29,25 +81,103 @@ export function ImportProgressPill() {
         : ""
   }, [batchId, batchStatus, fileName])
 
-  if (!batch) return null
+  // Only a known active stage keeps running in the background; terminal and
+  // unknown-status pills are hints, so hiding one must not promise progress.
+  const dismissIsHint =
+    batch !== null &&
+    (isTerminalImportStatus(batch.status) ||
+      !isPollableImportStatus(batch.status))
+
+  // The X/minimize unmounts the pill; hand keyboard focus to the history
+  // row's restore control when that row is on screen (imports page), instead
+  // of dropping focus to <body>.
+  const dismiss = () => {
+    const id = batch?.id ?? activeBatchId
+    // The minus icon + title say "hide", but touch users never see the title;
+    // confirm the background work explicitly. Hints just close.
+    if (!dismissIsHint) {
+      toast.info("Import läuft weiter", {
+        description: batch
+          ? `${batch.fileName} wird im Hintergrund weiter verarbeitet.`
+          : "Der Import wird im Hintergrund weiter verarbeitet.",
+      })
+    }
+    clearActive()
+    if (!id || typeof requestAnimationFrame === "undefined") return
+    requestAnimationFrame(() => {
+      document.getElementById(`import-restore-${id}`)?.focus()
+    })
+  }
+
+  const dismissButton = (hint: boolean) => (
+    <Button
+      variant="ghost"
+      // 32px rather than the old 24px: the dismiss control is the only touch
+      // affordance on the pill.
+      className="size-8 shrink-0"
+      aria-label={
+        hint
+          ? "Import-Hinweis ausblenden"
+          : "Import-Fortschritt ausblenden (Import läuft weiter)"
+      }
+      title={hint ? "Ausblenden" : "Nur ausblenden – der Import läuft weiter"}
+      onClick={dismiss}
+    >
+      {hint ? <X className="size-4" /> : <Minus className="size-4" />}
+    </Button>
+  )
+
+  if (!batch) {
+    // An active id without a row yet (first fetch after a local start or a
+    // history restore) still gets a visible, dismissible placeholder instead
+    // of silently doing nothing.
+    if (!activeBatchId) return null
+    return (
+      <div
+        id="import-progress-pill"
+        tabIndex={-1}
+        role="region"
+        aria-label="Import-Fortschritt"
+        ref={setPillNode}
+        style={pillStyle}
+        // Below dialogs/sheets and the mobile agent dock (z-50), above content.
+        className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <p className="truncate text-sm font-medium text-muted-foreground">
+            Import-Fortschritt wird geladen…
+          </p>
+          {dismissButton(false)}
+        </div>
+      </div>
+    )
+  }
 
   const terminal = isTerminalImportStatus(batch.status)
   const labelProgress = importProgressPercent(
     batch.labelsDone + batch.labelsFailed,
-    batch.labelsTotal
+    batch.labelsTotal,
+    false
   )
   const rowProgress = importProgressPercent(
     batch.rowsImported + batch.rowsDuplicate + batch.rowsUpdated,
-    batch.rowsTotal
+    batch.rowsTotal,
+    false
   )
   const missing = missingLabelCount(batch)
+  const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
+  const ageSuffix = age ? ` · ${age}` : ""
 
   return (
     <div
+      id="import-progress-pill"
+      tabIndex={-1}
       role="region"
       aria-label="Import-Fortschritt"
+      ref={setPillNode}
+      style={pillStyle}
       // Below dialogs/sheets and the mobile agent dock (z-50), above content.
-      className="fixed bottom-4 left-1/2 z-30 w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
+      className="fixed bottom-4 z-30 -translate-x-1/2 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur"
     >
       <span
         ref={statusRef}
@@ -69,24 +199,7 @@ export function ImportProgressPill() {
           >
             {importStageLabel(batch.status)}
           </Badge>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6"
-            aria-label={
-              terminal
-                ? "Import-Hinweis ausblenden"
-                : "Import-Fortschritt ausblenden (Import läuft weiter)"
-            }
-            title={
-              terminal
-                ? "Ausblenden"
-                : "Nur ausblenden – der Import läuft weiter"
-            }
-            onClick={clearActive}
-          >
-            <X className="size-4" />
-          </Button>
+          {dismissButton(dismissIsHint)}
         </div>
       </div>
       {!terminal ? (
@@ -121,21 +234,23 @@ export function ImportProgressPill() {
           ) : null}
         </div>
       ) : batch.status === "completed" ? (
-        <p className="text-xs text-muted-foreground">
-          {batch.rowsImported} neu importiert ·{" "}
-          {duplicateLabel(batch.rowsDuplicate)}
+        <p className="text-xs break-words text-muted-foreground">
+          {batch.rowsImported} neu · {duplicateLabel(batch.rowsDuplicate)}
           {batch.rowsUpdated > 0 ? ` · ${batch.rowsUpdated} aktualisiert` : ""}
           {missing > 0
-            ? ` · ${missing} ohne Kategorie${
+            ? ` · ${missingCategoryLabel(missing)}${
                 batch.labelsFailed > 0
                   ? `, davon ${batch.labelsFailed} fehlgeschlagen`
                   : ""
               } (erneut versuchen auf der Imports-Seite)`
             : ""}
+          {ageSuffix}
         </p>
       ) : (
-        <p className="text-xs text-destructive">
+        <p className="text-xs break-words text-destructive">
           {importErrorText(batch.error)}
+          {missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""}
+          {ageSuffix}
         </p>
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   duplicateLabel,
   importErrorText,
   importOutcomeAge,
+  missingCategoryLabel,
 } from "@/lib/import/format"
 import { missingLabelCount } from "@/lib/import/progress"
 import { importPollInterval, isTerminalImportStatus } from "@/lib/import/status"
@@ -54,10 +55,21 @@ export function useActiveImport() {
   return React.useContext(ActiveImportContext)
 }
 
+/** Ascending outcome order (oldest first, `id` ties broken like the server). */
+function compareOutcomes(
+  a: Pick<ImportBatchRow, "id" | "updatedAt">,
+  b: Pick<ImportBatchRow, "id" | "updatedAt">
+): number {
+  return a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
+}
+
 function announceTerminalBatch(
   batch: ImportBatchRow,
   queryClient: QueryClient,
   ackStoreRef: { current: AckStore },
+  newestOutcomeRef: {
+    current: Pick<ImportBatchRow, "id" | "updatedAt"> | null
+  },
   storageId: string | null
 ) {
   // Re-read the persisted store first: another tab may have announced this
@@ -70,6 +82,14 @@ function announceTerminalBatch(
       ackStoreRef.current = mergeAckStores(ackStoreRef.current, stored)
     }
   }
+  // Track the newest terminal outcome this tab has observed, even one that is
+  // already acknowledged: a first visit compares against it so a live
+  // completion that predates the bootstrap response still supersedes an older
+  // server failure.
+  const seen = newestOutcomeRef.current
+  if (!seen || compareOutcomes(batch, seen) >= 0) {
+    newestOutcomeRef.current = { id: batch.id, updatedAt: batch.updatedAt }
+  }
   if (isAcknowledged(ackStoreRef.current, batch)) return
   // An outcome older than a minute carries its age whether it came from the
   // bootstrap or a poll that resumed after the tab was backgrounded.
@@ -77,7 +97,8 @@ function announceTerminalBatch(
   const ageSuffix = age ? ` · ${age}` : ""
   if (batch.status === "completed") {
     const missing = missingLabelCount(batch)
-    const missingSuffix = missing > 0 ? ` · ${missing} ohne Kategorie` : ""
+    const missingSuffix =
+      missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""
     toast.success("Import abgeschlossen", {
       description: `${batch.rowsImported} neu, ${duplicateLabel(
         batch.rowsDuplicate
@@ -92,8 +113,11 @@ function announceTerminalBatch(
     void queryClient.invalidateQueries({ queryKey: ["prediction"] })
   }
   if (batch.status === "failed") {
+    const missing = missingLabelCount(batch)
+    const missingSuffix =
+      missing > 0 ? ` · ${missingCategoryLabel(missing)}` : ""
     toast.error("Import fehlgeschlagen", {
-      description: `${batch.fileName}: ${importErrorText(batch.error)}${ageSuffix}`,
+      description: `${batch.fileName}: ${importErrorText(batch.error)}${missingSuffix}${ageSuffix}`,
     })
     void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
@@ -154,6 +178,11 @@ export function ActiveImportProvider({
   const pendingShownRef = React.useRef<Set<string>>(new Set())
   const queryClient = useQueryClient()
   const ackStoreRef = React.useRef<AckStore>(emptyAckStore())
+  /** Newest terminal outcome observed in this tab (acked or not). */
+  const newestOutcomeRef = React.useRef<Pick<
+    ImportBatchRow,
+    "id" | "updatedAt"
+  > | null>(null)
   const storageIdRef = React.useRef<string | null>(null)
 
   const dismissBatches = React.useCallback(
@@ -228,13 +257,6 @@ export function ActiveImportProvider({
 
   const discoveredActive = currentImport?.active ?? null
   const discoveredActiveId = discoveredActive?.id ?? null
-  const manualDismissed =
-    manualBatchId !== null && dismissedBatchIds.has(manualBatchId)
-  const discoveredDismissed =
-    discoveredActive !== null &&
-    (dismissedBatchIds.has(discoveredActive.id) ||
-      isDismissedByEntry(persistedDismissals, discoveredActive))
-  const visibleDiscoveredId = discoveredDismissed ? null : discoveredActiveId
 
   const discoveryHandled = React.useRef(false)
   React.useEffect(() => {
@@ -277,10 +299,7 @@ export function ActiveImportProvider({
     // so the newest toast ends up on top. This deliberately does not depend on
     // the newest batch: a failure that landed while a newer import was
     // running must still be surfaced.
-    const allOutcomes = [...currentImport.recentOutcomes].sort(
-      (a, b) =>
-        a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
-    )
+    const allOutcomes = [...currentImport.recentOutcomes].sort(compareOutcomes)
     const pending = allOutcomes.filter(
       (terminal) => !isAcknowledged(store, terminal)
     )
@@ -289,12 +308,28 @@ export function ActiveImportProvider({
       // A fresh browser must not replay history as if it just happened. Only
       // the newest outcome overall can still be news; surface it when it is a
       // failure (it may need user action), and silently acknowledge the rest.
-      // "Overall" matters: a completion acknowledged in-memory before
-      // discovery resolved still supersedes an older failure.
+      // "Overall" includes an outcome this tab observed live before the
+      // bootstrap resolved: a completion acked in-memory may be newer than the
+      // bootstrap snapshot and still supersedes an older server failure.
       const latest = allOutcomes.at(-1)
+      const newestSeen = newestOutcomeRef.current
+      const latestSuperseded =
+        latest !== undefined &&
+        newestSeen !== null &&
+        compareOutcomes(newestSeen, latest) >= 0
       for (const terminal of pending) {
-        if (terminal.id === latest?.id && terminal.status === "failed") {
-          announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
+        if (
+          !latestSuperseded &&
+          terminal.id === latest?.id &&
+          terminal.status === "failed"
+        ) {
+          announceTerminalBatch(
+            terminal,
+            queryClient,
+            ackStoreRef,
+            newestOutcomeRef,
+            storageId
+          )
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
         }
@@ -304,7 +339,13 @@ export function ActiveImportProvider({
     }
 
     for (const terminal of pending) {
-      announceTerminalBatch(terminal, queryClient, ackStoreRef, storageId)
+      announceTerminalBatch(
+        terminal,
+        queryClient,
+        ackStoreRef,
+        newestOutcomeRef,
+        storageId
+      )
     }
   }, [currentImport, currentImportPending, currentImportError, queryClient])
 
@@ -353,8 +394,38 @@ export function ActiveImportProvider({
     manualQuery !== undefined &&
     (manualQuery.data === null ||
       (manualQuery.isError && manualQuery.data === undefined))
+  // A dismissal is per identity, not per tab: another tab's persisted entry
+  // hides a locally started batch too. Prefer the live row's epoch over the
+  // bootstrap snapshot so a dismissal for an older run does not hide a newer
+  // one (and a newer dismissal is not missed while this tab still holds the
+  // stale snapshot).
+  const manualBatch =
+    manualBatchId === null ? null : (batchById.get(manualBatchId) ?? null)
+  const manualDismissed =
+    manualBatchId !== null &&
+    (dismissedBatchIds.has(manualBatchId) ||
+      (manualBatch !== null &&
+        isDismissedByEntry(persistedDismissals, manualBatch)))
   const visibleManualId =
     manualDismissed || manualUnavailable ? null : manualBatchId
+
+  const liveDiscovered =
+    discoveredActiveId === null
+      ? null
+      : (batchById.get(discoveredActiveId) ?? discoveredActive)
+  const discoveredQuery =
+    discoveredActiveId === null ? undefined : queryById.get(discoveredActiveId)
+  // A vanished discovered row (404) must not leave an invisible active pill
+  // (and a permanently raised toast offset) behind.
+  const discoveredUnavailable =
+    discoveredQuery !== undefined && discoveredQuery.data === null
+  const discoveredDismissed =
+    liveDiscovered !== null &&
+    (dismissedBatchIds.has(liveDiscovered.id) ||
+      isDismissedByEntry(persistedDismissals, liveDiscovered))
+  const visibleDiscoveredId =
+    discoveredDismissed || discoveredUnavailable ? null : discoveredActiveId
+
   const activeBatchId = visibleManualId ?? visibleDiscoveredId
   const batch =
     visibleManualId !== null
@@ -377,6 +448,7 @@ export function ActiveImportProvider({
           observed,
           queryClient,
           ackStoreRef,
+          newestOutcomeRef,
           storageIdRef.current
         )
         // A local batch currently owns the pill, so the discovered batch's

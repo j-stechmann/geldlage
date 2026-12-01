@@ -2,6 +2,10 @@ import { createHash } from "node:crypto"
 import type { SessionClaims } from "@/lib/auth/session"
 
 /**
+ * Server-only: imports `node:crypto`, so a client component must never import
+ * it (the Next build would reject the Node built-in). Only route handlers use
+ * this; the returned hash is the value sent to the client.
+ *
  * Opaque, stable per-identity namespace for browser-persisted import state
  * (acknowledged outcomes, dismissals). The OIDC issuer+subject pair is
  * durable across restarts and fresh-start DB wipes; `users.id` is an

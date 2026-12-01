@@ -26,7 +26,7 @@ import {
 import { hasLabelableRows, pruneOrphanCategories } from "@/lib/labeller/service"
 import { notifyImportCommitted } from "@/lib/prediction/triggers"
 import { IMPORT_ERROR_SERVER_RESTART } from "@/lib/import/errors"
-import { STUCK_IMPORT_STATUSES } from "@/lib/import/status"
+import { STUCK_IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 export interface StartImportResult {
   batchId: string

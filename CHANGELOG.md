@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **import progress survives a reload**: a full page load now bootstraps the
+  newest active import/labeling batch and the last 24 hours of terminal
+  outcomes from `GET /api/imports/current`, so the bottom-center progress pill
+  reappears after a reload or in a new tab, and a completion/failure that
+  landed while the page was away is announced once. Versioned, per-identity
+  browser storage (keyed by a hash of the OIDC issuer + subject, never the
+  recyclable `users.id`) dedupes replayed toasts and persists dismissals for
+  the current run; a fresh browser suppresses old success toasts and surfaces
+  only the newest failure. The history row can re-open the pill ("Fortschritt
+  anzeigen"), the active minimize control states that the import keeps
+  running, stale replayed toasts carry their relative age, and the
+  missing-category count singularizes as "1 Zeile ohne Kategorie". The pill
+  centers clear of the desktop agent dock, reserves its measured height in the
+  page, lifts the toast stack by it, shows a dismissible loading state, and
+  moves focus when shown or hidden. Persisted/upload errors render in German:
+  known messages are mapped, and unrecognized details fall back to a generic
+  sentence (the raw detail stays in the server log). See
+  [docs/frontend.md](docs/frontend.md) and
+  [ADR-0039](docs/adr/adr-0039-import-progress-restore.md).
+
 ## v1.25.0
 
 ### Added

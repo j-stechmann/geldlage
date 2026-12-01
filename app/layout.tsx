@@ -65,7 +65,17 @@ export default function RootLayout({
               </div>
             </header>
             <div className="flex w-full flex-1 items-stretch">
-              <main className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6">
+              {/* The import pill publishes its measured height; reserve that
+                  much extra bottom space so the last row/control can scroll
+                  clear of the fixed pill. Without a pill the variable is
+                  unset and this stays the normal py-6. */}
+              <main
+                className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6"
+                style={{
+                  paddingBottom:
+                    "calc(1.5rem + var(--import-pill-height, 0px))",
+                }}
+              >
                 {children}
               </main>
               <AgentDock />
