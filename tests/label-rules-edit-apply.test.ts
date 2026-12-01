@@ -8,6 +8,7 @@ import {
   importBatches,
   labelRules,
   transactions,
+  users,
 } from "@/lib/db/schema"
 import {
   PATCH as patchRule,
@@ -459,6 +460,51 @@ describe("POST /api/label-rules/[id]/apply", () => {
     expect(counters).toEqual({ labelsTotal: 1, labelsDone: 0, labelsFailed: 0 })
     // stored labels_total was refreshed (Gebucht count, not matched count)
     expect(getBatch(completedId)!.labelsTotal).toBe(1)
+  })
+
+  it("does not re-point a batch owned by another user through a corrupt row link", async () => {
+    const labelId = seedLabel("Miete")
+    const ruleId = seedRule(labelId)
+    const otherUser = db
+      .insert(users)
+      .values({
+        issuer: "https://issuer.example.com",
+        subject: "other-user",
+        name: "Other",
+        email: "other@example.com",
+      })
+      .returning()
+      .get().id
+    const otherAccount = db
+      .insert(accounts)
+      .values({
+        userId: otherUser,
+        iban: "DE02120300000000202053",
+        name: "Other",
+      })
+      .returning()
+      .get().id
+    db.insert(importBatches)
+      .values({
+        id: "foreign-batch",
+        userId: otherUser,
+        accountId: otherAccount,
+        fileName: "foreign.csv",
+        status: "completed",
+      })
+      .run()
+    seedTx("foreign-batch", { labelStatus: "labeled" })
+
+    const out = await applyRule(
+      await plainReq(`http://x/api/label-rules/${ruleId}/apply`, "POST"),
+      ruleParams(ruleId)
+    )
+    expect(out.status).toBe(200)
+    const data = (await out.json()) as { applied: number }
+    expect(data.applied).toBe(1)
+    // The caller's row is relabeled, but the foreign batch stays terminal.
+    expect(getBatch("foreign-batch")!.status).toBe("completed")
+    expect(getBatch("foreign-batch")!.labelsTotal).toBe(0)
   })
 
   it("leaves failed and parsing batches untouched but rows claimable", async () => {

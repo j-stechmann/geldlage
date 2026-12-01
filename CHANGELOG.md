@@ -61,6 +61,11 @@
 - **startup schema setup**: the boot hook no longer repeats the idempotent
   schema migration after `getDb()` already created the tables and ran it, so
   the legacy-user scan is not paid twice per production process.
+- **import restore race and isolation hardening**: a local upload whose 202
+  starts polling in the same commit as discovery is still announced as live
+  news instead of being silently acknowledged as first-visit history; label
+  retry and rule-apply re-points only mutate batches owned by the acting user,
+  even when a corrupt transaction link crosses identities.
 
 ## v1.25.0
 

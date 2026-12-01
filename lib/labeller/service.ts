@@ -443,7 +443,10 @@ export function applyRuleToTransactions(
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            eq(importBatches.status, "completed")
+            eq(importBatches.status, "completed"),
+            // Defense in depth: the matched rows are user-scoped, but do not
+            // re-point a batch that (via corrupt data) belongs to someone else.
+            eq(importBatches.userId, userId)
           )
         )
         .run()

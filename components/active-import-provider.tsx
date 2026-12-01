@@ -305,6 +305,13 @@ export function ActiveImportProvider({
   const [observedManualIds, setObservedManualIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
+  /**
+   * Synchronous mirror of `observedManualIds`. A locally started upload's 202
+   * can call `startPolling` just before the bootstrap render sees the state
+   * update; discovery must still treat that batch as live news rather than
+   * silently acknowledging its terminal snapshot.
+   */
+  const observedManualIdsRef = React.useRef<Set<string>>(new Set())
   /** Known rows supplied by a history restore, used as query placeholders. */
   const [manualPlaceholders, setManualPlaceholders] = React.useState<
     ReadonlyMap<string, ImportBatchRow>
@@ -573,6 +580,9 @@ export function ActiveImportProvider({
       // completion/failure. Otherwise the later poll sees an ack marker and
       // the user only gets the terminal card, not the toast.
       const liveObservedIds = new Set(observedManualIds)
+      // The ref may already contain an upload whose startPolling state update
+      // has not rendered into this effect yet.
+      for (const id of observedManualIdsRef.current) liveObservedIds.add(id)
       if (currentImport.active !== null) {
         liveObservedIds.add(currentImport.active.id)
       }
@@ -832,20 +842,19 @@ export function ActiveImportProvider({
       }
     }
     setManualBatchId(batchId)
-    setObservedManualIds((prev) => {
-      const next = new Set(prev)
-      // Refresh insertion order so the currently visible id is never the
-      // eviction candidate; terminal ids stop polling on their own, but the
-      // query stays mounted while observed.
-      next.delete(batchId)
-      next.add(batchId)
-      while (next.size > MAX_OBSERVED_BATCHES) {
-        const oldest = next.values().next().value
-        if (oldest === undefined) break
-        next.delete(oldest)
-      }
-      return next
-    })
+    const next = new Set(observedManualIdsRef.current)
+    next.delete(batchId)
+    // Refresh insertion order so the currently visible id is never the
+    // eviction candidate; terminal ids stop polling on their own, but the
+    // query stays mounted while observed.
+    next.add(batchId)
+    while (next.size > MAX_OBSERVED_BATCHES) {
+      const oldest = next.values().next().value
+      if (oldest === undefined) break
+      next.delete(oldest)
+    }
+    observedManualIdsRef.current = next
+    setObservedManualIds(next)
   }, [])
 
   const showBatch = React.useCallback(

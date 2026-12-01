@@ -793,6 +793,56 @@ describe("retry requeue", () => {
     ).toBe("labeling")
   })
 
+  it("does not re-point another user's batch through a cross-user row link", () => {
+    const otherUser = db
+      .insert(users)
+      .values({
+        issuer: "https://issuer.example.com",
+        subject: "other-user",
+        name: "Other",
+        email: "other@example.com",
+      })
+      .returning()
+      .get().id
+    const otherAccount = db
+      .insert(accounts)
+      .values({
+        userId: otherUser,
+        iban: "DE02120300000000202052",
+        name: "Other",
+      })
+      .returning()
+      .get().id
+    db.insert(importBatches)
+      .values({
+        id: "foreign-batch",
+        userId: otherUser,
+        accountId: otherAccount,
+        fileName: "foreign.csv",
+        status: "completed",
+      })
+      .run()
+    // Corrupt/hand-edited row: caller's transaction points at another user's
+    // batch. The retry revives the caller's row but must not mutate the
+    // foreign batch's status or counters.
+    seedTx("foreign-batch", {
+      labelStatus: "failed",
+      labelAttempts: 5,
+    })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({
+          status: importBatches.status,
+          labelsTotal: importBatches.labelsTotal,
+        })
+        .from(importBatches)
+        .where(eq(importBatches.id, "foreign-batch"))
+        .get()
+    ).toEqual({ status: "completed", labelsTotal: 0 })
+  })
+
   it("re-points a failed batch and clears its stale error", () => {
     const batchId = seedBatch("failed")
     db.update(importBatches)

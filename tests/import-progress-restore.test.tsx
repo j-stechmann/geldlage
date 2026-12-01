@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { createElement, useState } from "react"
+import { createElement, useEffect, useState } from "react"
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
   ActiveImportProvider,
@@ -1733,6 +1734,53 @@ describe("import progress discovery", () => {
     // The toast was shown in this tab, so the later discovery/terminal
     // acknowledgment must not repeat it through the live region.
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""))
+  })
+
+  it("announces a local completion started in the same commit as discovery", async () => {
+    const success = vi.spyOn(toast, "success")
+    const local = batch({ id: "local", status: "completed" })
+
+    function AutoStarter() {
+      const { startPolling } = useActiveImport()
+      // Observe the bootstrap cache without issuing a second request, so this
+      // child effect can start the local batch in the same commit that makes
+      // the discovery payload available.
+      const { data } = useQuery({
+        queryKey: ["import-current"],
+        queryFn: async () => null,
+        enabled: false,
+      })
+      useEffect(() => {
+        if (data) startPolling("local")
+      }, [data, startPolling])
+      return null
+    }
+
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [local] }),
+      },
+      { url: "/api/imports/local", json: local },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(AutoStarter),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    // Without the synchronous observed-id mirror, discovery sees the old
+    // (empty) state, silently acks this terminal as first-visit history, and
+    // the later per-batch poll is suppressed by that marker.
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    expect(success.mock.calls[0]?.[1]?.description).toContain("umsatz.csv")
+    await waitFor(() =>
+      expect(storedAcks()?.batches[local.id]).toBe(marker(local))
+    )
   })
 
   it("announces a local completion when the upload 202 arrives after the bootstrap", async () => {

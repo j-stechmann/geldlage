@@ -343,7 +343,15 @@ export function resetFailedLabels(maxAttempts: number, userId: number): number {
           labelsFailed: sql`(SELECT COUNT(*) FROM transactions t WHERE t.batch_id = import_batches.id AND t.status = 'Gebucht' AND t.label_status = 'failed')`,
           updatedAt: now,
         })
-        .where(inArray(importBatches.id, [...batchIds]))
+        .where(
+          and(
+            inArray(importBatches.id, [...batchIds]),
+            // Defense in depth: the id came from a user-scoped transaction,
+            // but the batch must still belong to that same user before its
+            // counters/status are touched.
+            eq(importBatches.userId, userId)
+          )
+        )
         .run()
       // Terminal batches that now own revived rows become active again.
       tx.update(importBatches)
@@ -351,7 +359,8 @@ export function resetFailedLabels(maxAttempts: number, userId: number): number {
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            inArray(importBatches.status, ["completed", "failed"])
+            inArray(importBatches.status, ["completed", "failed"]),
+            eq(importBatches.userId, userId)
           )
         )
         .run()
