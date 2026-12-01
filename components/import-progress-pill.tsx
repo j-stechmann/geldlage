@@ -115,7 +115,11 @@ export function ImportProgressPill() {
         restore.focus()
         return
       }
-      document.querySelector<HTMLElement>("main")?.focus()
+      // preventScroll: focusing the full-page landmark must not jump the page
+      // back to the top after a bottom-of-page dismissal.
+      document
+        .querySelector<HTMLElement>("main")
+        ?.focus({ preventScroll: true })
     })
   }
 
