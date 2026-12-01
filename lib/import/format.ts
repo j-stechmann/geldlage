@@ -119,7 +119,9 @@ const IMPORT_ERROR_PATTERNS: Array<
 export function importErrorText(error: string | null): string {
   // An empty/whitespace persisted message is not a useful error line: render
   // the same fallback as a missing one instead of a blank destructive row.
-  const text = error?.trim() ? error : null
+  // Trim before matching so a legacy/hand-edited message with trailing
+  // whitespace still hits the exact restart sentinel and anchored patterns.
+  const text = error?.trim() ?? ""
   if (!text) return "Unbekannter Fehler"
   const exact = IMPORT_ERROR_MESSAGES.get(text)
   if (exact) return exact

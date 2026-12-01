@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
-import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { getDb } from "@/lib/db"
-import { importBatches } from "@/lib/db/schema"
-import { activeImportQuery } from "@/lib/import/active-query"
+import {
+  activeImportQuery,
+  recentTerminalOutcomesQuery,
+} from "@/lib/import/active-query"
 import { withLabelCountersMany } from "@/lib/import/counters"
 import { requireSession, unauthorized } from "@/lib/auth/guard"
 import { importStorageNamespace } from "@/lib/auth/import-storage-namespace"
-import {
-  IMPORT_RECENT_OUTCOME_LIMIT,
-  TERMINAL_IMPORT_STATUSES,
-  type ImportBootstrapResponse,
-} from "@/lib/contracts/imports"
+import type { ImportBootstrapResponse } from "@/lib/contracts/imports"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -58,19 +55,11 @@ export async function GET(request: NextRequest) {
     // of the terminal window below. The shared builder keeps the literal
     // statuses that let SQLite prove the partial active-import index.
     const activeRow = activeImportQuery(tx, session.uid).get() ?? null
-    const outcomes = tx
-      .select()
-      .from(importBatches)
-      .where(
-        and(
-          eq(importBatches.userId, session.uid),
-          inArray(importBatches.status, [...TERMINAL_IMPORT_STATUSES]),
-          gte(importBatches.updatedAt, terminalCutoff)
-        )
-      )
-      .orderBy(desc(importBatches.updatedAt), desc(importBatches.id))
-      .limit(IMPORT_RECENT_OUTCOME_LIMIT)
-      .all()
+    const outcomes = recentTerminalOutcomesQuery(
+      tx,
+      session.uid,
+      terminalCutoff
+    ).all()
     return { active: activeRow, recentOutcomes: outcomes }
   })
 

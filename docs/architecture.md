@@ -190,7 +190,7 @@ These hold everywhere in the codebase and are the backbone of the test suite:
   row is one range scan with no temp B-tree (`tests/import-indexes.test.ts`
   checks the active pick's plan with and without `ANALYZE`).
 - `GET /api/transactions` caps `pageSize` at 100; imports history returns the
-  latest 50 batches plus up to 50 active batches (the active merge keeps an old
+  latest 50 batches plus up to 50 oldest and 50 newest active batches (the active merge keeps an old
   stuck run reachable even beyond the 50-row window).
 - Import progress counters are computed live per read
   (`COUNT(*) FILTER (WHERE …)`), avoiding stored-counter drift

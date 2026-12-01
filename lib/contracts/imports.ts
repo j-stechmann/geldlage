@@ -96,7 +96,8 @@ export interface ImportBootstrapResponse {
 
 /**
  * `GET /api/imports/history` — newest first: the latest 50 rows plus up to
- * 50 active batches (so an older stuck run stays reachable).
+ * 50 oldest and 50 newest active batches (so both an older stuck run and a
+ * newer fan-out run stay reachable).
  */
 export interface ImportHistoryResponse {
   batches: ImportBatchRow[]

@@ -12,7 +12,8 @@
   browser storage (keyed by a hash of the OIDC issuer + subject, never the
   recyclable `users.id`) dedupes replayed toasts and persists dismissals for
   the current run; a fresh browser suppresses old success toasts and surfaces
-  only the newest failure. The history row can re-open the pill ("Fortschritt
+  only the newest actionable outcome (a failure, or a completion with rows still
+  missing a category). The history row can re-open the pill ("Fortschritt
   anzeigen"), the active minimize control states that the import keeps
   running, stale replayed toasts carry their relative age, and the
   missing-category count singularizes as "1 Zeile ohne Kategorie". The pill
@@ -22,10 +23,11 @@
   moves focus when shown or hidden. Retrying exhausted labels re-points owning
   completed or failed batches (clearing a stale failure) so an already-observed
   pill resumes instead of showing a stale terminal count; the history endpoint
-  returns the latest 50 rows plus up to 50 active batches so an older stuck run
+  returns the latest 50 rows plus up to 50 oldest and 50 newest active batches so an older stuck run
   stays restorable. A completion with rows still missing a category uses a
-  warning toast instead of green success, an unknown-status hint is
-  session-only like a terminal card, and a label/rule re-run announces
+  warning toast instead of green success, an unknown-status hint is session-only
+  in the active pill/card but stays visible on the persisted history row, and a
+  label/rule re-run announces
   "Kategorisierung abgeschlossen" without repeating the original import
   counts when the browser knows the prior completion. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic

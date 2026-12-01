@@ -244,6 +244,81 @@ function parseDismissedState(raw: string | null): DismissedState | null {
   }
 }
 
+/**
+ * Re-read both dismissal copies immediately before a final write and union in
+ * anything another tab added since this mutation took its snapshot. The store
+ * API is still best-effort (localStorage has no atomic compare-and-set), but
+ * this closes the wide window between the initial merge and the write so an
+ * unrelated concurrent dismissal is not silently overwritten.
+ *
+ * `protectedIds` are the ids this action just added; they keep a slot even
+ * when their completion epoch is old. `removedIds` maps explicit removals to
+ * their action time so a fresher cross-tab re-dismissal can still survive.
+ */
+function finalizeDismissedWrite(
+  storageId: string,
+  entries: DismissedEntry[],
+  entryAt: Record<string, number>,
+  options: {
+    protectedIds?: ReadonlySet<string>
+    removedIds?: Record<string, number>
+  } = {}
+): { entries: DismissedEntry[]; entryAt: Record<string, number> } {
+  const protectedIds = options.protectedIds ?? new Set<string>()
+  const removedIds = options.removedIds ?? {}
+  const freshStates = readDismissedCopies(storageId)
+  const freshEntries = mergeDismissedCopies(freshStates)
+  const freshEntryAt = mergeEntryAt(freshStates)
+  const merged = new Map<string, DismissedEntry>()
+  for (const entry of entries) merged.set(entry.id, entry)
+  for (const entry of freshEntries) {
+    const removalAt = removedIds[entry.id]
+    if (removalAt !== undefined && (freshEntryAt[entry.id] ?? 0) <= removalAt) {
+      continue
+    }
+    const existing = merged.get(entry.id)
+    if (!existing || (entry.completedAt ?? "") > (existing.completedAt ?? "")) {
+      merged.set(entry.id, entry)
+    }
+  }
+  const mergedEntryAt = { ...freshEntryAt }
+  for (const [id, at] of Object.entries(entryAt)) {
+    mergedEntryAt[id] = Math.max(mergedEntryAt[id] ?? 0, at)
+  }
+  for (const [id, removalAt] of Object.entries(removedIds)) {
+    if ((mergedEntryAt[id] ?? 0) <= removalAt) merged.delete(id)
+  }
+  // A tombstone written after our snapshot still wins unless its id was
+  // explicitly re-dismissed (or re-shown) at least as recently.
+  const freshRemoved = readRemoved(storageId)
+  for (const [id, removalAt] of Object.entries(freshRemoved)) {
+    if ((mergedEntryAt[id] ?? 0) < removalAt) merged.delete(id)
+  }
+  const protectedEntries = [...merged.values()].filter((entry) =>
+    protectedIds.has(entry.id)
+  )
+  const others = [...merged.values()].filter(
+    (entry) => !protectedIds.has(entry.id)
+  )
+  const keepOther = Math.max(
+    0,
+    MAX_TRACKED_DISMISSALS - protectedEntries.length
+  )
+  const keptOthers =
+    keepOther === 0 ? [] : trimDismissedEntries(others, keepOther)
+  const finalEntries = [
+    ...keptOthers,
+    ...trimDismissedEntries(protectedEntries),
+  ]
+  const keptIds = new Set(finalEntries.map((entry) => entry.id))
+  return {
+    entries: finalEntries,
+    entryAt: Object.fromEntries(
+      Object.entries(mergedEntryAt).filter(([id]) => keptIds.has(id))
+    ),
+  }
+}
+
 export function readDismissed(storageId: string): DismissedEntry[] | null {
   // Union both valid copies, exactly like the write/remove paths. Preferring
   // one copy by `savedAt` would drop an entry that exists only in the other
@@ -406,23 +481,13 @@ export function writeDismissed(
     merged.delete(entry.id)
     merged.set(entry.id, entry)
   }
-  const newEntries = [...merged.values()].filter((entry) =>
-    newIds.has(entry.id)
-  )
-  const oldEntries = [...merged.values()].filter(
-    (entry) => !newIds.has(entry.id)
-  )
-  const keepOld = Math.max(0, MAX_TRACKED_DISMISSALS - newEntries.length)
-  const keptOld = keepOld === 0 ? [] : trimDismissedEntries(oldEntries, keepOld)
-  const entries = [...keptOld, ...trimDismissedEntries(newEntries)]
-  const keptIds = new Set(entries.map((entry) => entry.id))
-  const keptEntryAt = Object.fromEntries(
-    Object.entries(entryAt).filter(([id]) => keptIds.has(id))
-  )
+  const entries = [...merged.values()]
+  const finalized = finalizeDismissedWrite(storageId, entries, entryAt, {
+    protectedIds: newIds,
+  })
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries,
-    entryAt: keptEntryAt,
+    ...finalized,
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -455,18 +520,15 @@ export function removeDismissed(
   // later cross-tab dismissal must win even if this queued show flushes later.
   const removeEntry = (entryAt[id] ?? 0) <= removedAt
   if (removeEntry) delete entryAt[id]
-  const entries = trimDismissedEntries(
-    mergeDismissedCopies(copies).filter(
-      (entry) => !(removeEntry && entry.id === id)
-    )
+  const entries = mergeDismissedCopies(copies).filter(
+    (entry) => !(removeEntry && entry.id === id)
   )
-  const keptIds = new Set(entries.map((entry) => entry.id))
+  const finalized = finalizeDismissedWrite(storageId, entries, entryAt, {
+    removedIds: removeEntry ? { [id]: removedAt } : {},
+  })
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries,
-    entryAt: Object.fromEntries(
-      Object.entries(entryAt).filter(([entryId]) => keptIds.has(entryId))
-    ),
+    ...finalized,
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -572,7 +634,9 @@ export function mergeAckStores(base: AckStore, overlay: AckStore): AckStore {
       // At the same millisecond a failed marker is the safer winner: a
       // post-completion failure must not be hidden behind the completion,
       // while the reverse (a retry's success) is still announced because
-      // isAcknowledged compares the status at equal timestamps.
+      // isAcknowledged compares the status at equal timestamps. The reverse
+      // case can therefore be re-announced once; that duplicate is accepted
+      // because hiding a post-completion failure would be worse.
       const sameTimeFailureWins =
         nextTime === existingTime &&
         markerStatus(marker) === "failed" &&
@@ -654,22 +718,27 @@ export function removeAcknowledged(
   suppressedAt: string
 ): AckStore | null {
   const key = ackStorageKey(storageId)
-  const effective: AckStore[] = []
-  for (const area of ["local", "session"] as const) {
-    const store = parseAckStore(readRaw(area, key))
-    if (!store) continue
+  const drop = (store: AckStore) => {
     const marker = store.batches[id]
     if (marker !== undefined && markerTime(marker) <= suppressedAt) {
       delete store.batches[id]
-      writeRaw(area, key, JSON.stringify({ ...store, savedAt: Date.now() }))
     }
-    // Return the state the caller should see even when a quota-frozen copy
-    // refused the write: the marker we meant to drop must not be resurrected
-    // by the next merge with that stale copy.
-    effective.push(store)
+    return store
   }
-  if (effective.length === 0) return null
-  return effective.reduce((merged, store) => mergeAckStores(merged, store))
+  const initial = readAckStores(storageId)
+  if (initial.length === 0) return null
+  // Re-read immediately before writing (like writeAckStore) so a marker
+  // another tab acknowledged since the first read is not erased by this
+  // removal. A same-id marker at a newer timestamp survives the drop.
+  const fresh = readAckStores(storageId)
+  const source = (fresh.length > 0 ? fresh : initial).map(drop)
+  const merged = source.reduce(
+    (current, store) => mergeAckStores(current, store),
+    emptyAckStore()
+  )
+  const trimmed = trimBatches(merged.batches)
+  writeStorage(key, JSON.stringify({ ...trimmed, savedAt: Date.now() }))
+  return trimmed
 }
 
 /**

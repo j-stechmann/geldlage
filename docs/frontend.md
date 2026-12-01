@@ -148,8 +148,9 @@ deliberately conservative; only a few things poll:
 - **Invalidation fan-out**: the labels page has a shared `invalidateAll()`
   hitting `labels`, `label-rules`, `transactions`, `analytics`, `categories`
   after any label/rule mutation; import completion invalidates
-  `analytics`/`transactions`/`categories`/`labels`/`prediction`; label mutations
-  and plan mutations also invalidate `prediction`; retry invalidates
+  `analytics`/`transactions`/`categories`/`labels`/`prediction`/`imports`
+  (the last one refreshes the history row and its restore control immediately);
+  label mutations and plan mutations also invalidate `prediction`; retry invalidates
   `imports`/`import`/`transactions`/`analytics`/`categories`. Mutations are
   plain `fetch` calls in event handlers (no `useMutation`), each branch with
   its own toast.
@@ -264,8 +265,10 @@ two progress bars: rows `(imported+duplicate+updated)/total` and labels
 `(done+failed)/total`), and history with a retry-labeling button for
 exhausted rows. Retrying re-points owning completed or failed batches to
 `labeling` (same as label deletion/rule apply; a failed batch's stale error is
-cleared), so the pill resumes and the batch completes again instead of
-leaving a stale terminal summary behind.
+cleared), so an already-observed pill resumes and the batch completes again
+instead of leaving a stale terminal summary behind. A batch this tab never
+mounted has no per-batch query to invalidate; its history row offers
+"Fortschritt anzeigen".
 
 **Drag-and-drop** works globally: `components/drag-drop-provider.tsx` listens
 on window-level `dragenter/dragover/dragleave/drop` with a drag counter (to
@@ -382,7 +385,7 @@ account filter blanks the overlay until the differently scoped read lands.
 `/api/imports/current` for the session user's newest active batch and up to ten
 completed/failed outcomes finalized (`updatedAt`) in the last 24 hours (older
 outcomes stay in the import history, which returns the latest 50 rows plus
-up to 50 active batches). Only the newest active batch
+up to 50 oldest and 50 newest active batches). Only the newest active batch
 is restored when several coexist (a new upload may run while an older
 `labeling` batch drains); the older run's outcome still lands on a later full
 load while it is inside the window, and its history row's "Fortschritt
@@ -406,9 +409,10 @@ outcomes older than a minute carry the outcome's relative age (e.g.
 `· vor 2 Std.`), whether they came from the bootstrap or a poll that resumed
 later, so a stale outcome is not mistaken for a live one. A first visit in a
 fresh browser instead silently acknowledges the history and only surfaces the
-newest outcome when it is a failure, so opening the app on a new device does
-not replay a stack of stale "Import abgeschlossen" toasts or an old failure
-that a later success superseded
+newest outcome when it is actionable: a failure, or a completion whose
+missing-category summary is non-empty (that one uses the warning toast), so
+opening the app on a new device does not replay a stack of stale "Import
+abgeschlossen" toasts or an old failure that a later success superseded
 ([ADR-0039](adr/adr-0039-import-progress-restore.md)).
 
 For a terminal batch, the shared "ohne Kategorie" summary appears in the
@@ -455,9 +459,12 @@ acknowledging an older batch later cannot clobber a newer batch's marker and
 replay its toast. The stores are bounded: the newest 25 acknowledgments and
 the newest 50 persisted dismissals are kept, so an extremely long-lived
 browser can replay an outcome or resurface a dismissal older than those caps.
-Reads treat a marker/epoch at the same or a newer timestamp as covering an
-older snapshot and only a higher run epoch as new; an explicit "Fortschritt
-anzeigen" clears the entry for both tabs when both copies are writable.
+Reads treat a marker at the same or a newer timestamp as covering an older
+snapshot, except that a different status at the same millisecond is a real
+transition (so a post-completion failure is not hidden), and a same-timestamp
+merge prefers the failure marker; only a higher dismissal epoch is a new run.
+An explicit "Fortschritt anzeigen" clears the entry for both tabs when both
+copies are writable.
 A show also writes a per-id tombstone to
 `geldlage.import.dismissed-removed.<storageId>` (`{version: 1, savedAt, ids}`,
 where `ids` maps batch id to removal time and the newest 50 are kept), so a
@@ -494,7 +501,13 @@ re-pointed run shows after a reload (the in-memory hide still applies in the
 current tab). If the user dismissed the re-pointed run itself, it
 stays hidden until that run completes again; a cross-tab write keeps the higher
 `completedAt` epoch, so a stale tab cannot resurrect a run another tab
-dismissed. Dismissals of terminal cards are
+dismissed. The provider listens for `storage` events on the import keys and
+re-reads the persisted stores, so another tab's dismissal or "Fortschritt
+anzeigen" applies to a visible pill immediately rather than on the next
+unrelated render (a terminal poll returning identical data does not render).
+A deliberate in-memory show/dismiss in this tab still wins for the rest of the
+tab session, as described above, so a conflicting earlier local action is not
+overridden. Dismissals of terminal cards are
 session-only: a terminal batch is never restored as an active card, and a
 terminal dismissal is not persisted, so a later re-point is visible after a
 reload. Within the current tab the in-memory dismissal still hides the batch,
@@ -505,9 +518,12 @@ stuck in `labeling` that means one 1 Hz request until the worker drains it or
 the tab closes. Only the known active stages (`parsing`/`importing`/`labeling`)
 poll at 1 Hz; an unknown persisted status stops the loop, shows a German
 "Unbekannter Status (raw)" badge with an unsupported-version hint, and keeps
-the raw value in the history row. Up to 25 locally started batches stay observed for the rest of the tab
-session even after a newer local import replaces them (the oldest is evicted);
-in practice single-flight keeps the active set tiny. A discovered batch that
+the raw value in the history row (the history hint is reachable after a reload
+even when the unknown row is not restored as active). Up to 25 locally started
+batches stay observed for the rest of the tab session even after a newer local
+import replaces them (the oldest is evicted; single-flight bounds import jobs,
+not a lagging labeling backlog, so the cap is a deliberate response/request
+bound). A discovered batch that
 finishes while a local batch currently owns the pill is toasted and its
 terminal card is suppressed; if the local pill was already dismissed, the
 discovered batch is the visible pill and its terminal summary stays until the

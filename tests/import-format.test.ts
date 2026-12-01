@@ -89,6 +89,12 @@ describe("importErrorText", () => {
     expect(importErrorText("interrupted by server restart")).toBe(
       "Der Import wurde durch einen Serverneustart unterbrochen."
     )
+    // A legacy/hand-edited value with surrounding whitespace must still match
+    // the exact persisted sentinel instead of falling through to the generic
+    // failure sentence.
+    expect(importErrorText("  interrupted by server restart\n")).toBe(
+      "Der Import wurde durch einen Serverneustart unterbrochen."
+    )
   })
 
   it("maps known parser/job messages to German", () => {

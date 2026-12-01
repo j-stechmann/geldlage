@@ -148,6 +148,10 @@ function announceTerminalBatch(
     void queryClient.invalidateQueries({ queryKey: ["categories"] })
     void queryClient.invalidateQueries({ queryKey: ["labels"] })
     void queryClient.invalidateQueries({ queryKey: ["prediction"] })
+    // The imports history row (and its "Fortschritt anzeigen" control) must
+    // switch to the terminal state with the pill/toast, not up to one 5 s poll
+    // later; otherwise a stale active row can offer a bogus restore.
+    void queryClient.invalidateQueries({ queryKey: ["imports"] })
   } else if (batch.status === "failed") {
     void queryClient.invalidateQueries({ queryKey: ["imports"] })
   }
@@ -229,9 +233,9 @@ function importBatchQuery(
  * Tracks the most recent import batch: discovers the newest active batch on a
  * full page load (so a reload or a freshly opened tab resumes progress),
  * announces recent terminal outcomes the browser has not acknowledged yet
- * (on a first visit, only the newest failure), polls /api/imports/[id] every
- * second while non-terminal, invalidates analytics queries on completion, and
- * keeps the last terminal state visible until dismissed.
+ * (on a first visit, only the newest actionable outcome), polls /api/imports/[id]
+ * every second while non-terminal, invalidates analytics queries on completion,
+ * and keeps the last terminal state visible until dismissed.
  */
 export function ActiveImportProvider({
   children,
@@ -296,6 +300,27 @@ export function ActiveImportProvider({
   const [recompletedBatchIds, setRecompletedBatchIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set())
+  /**
+   * Re-read the persisted stores when another tab changes them. The provider
+   * reads dismissals during render, so without this an untouched, already
+   * terminal pill (whose 1 Hz query returns structurally identical data and
+   * therefore does not re-render) would keep ignoring a cross-tab dismissal or
+   * "Fortschritt anzeigen" until some unrelated state change.
+   */
+  const [, refreshPersistedImportState] = React.useReducer(
+    (generation: number) => generation + 1,
+    0
+  )
+  React.useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      // `clear()` reports a null key; every import store shares this prefix.
+      if (event.key === null || event.key.startsWith("geldlage.import.")) {
+        refreshPersistedImportState()
+      }
+    }
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [])
 
   const dismissBatches = React.useCallback(
     (items: Array<ImportBatchRow | string | null>) => {
@@ -429,8 +454,10 @@ export function ActiveImportProvider({
 
     if (firstVisit) {
       // A fresh browser must not replay history as if it just happened. Only
-      // the newest outcome overall can still be news; surface it when it is a
-      // failure (it may need user action), and silently acknowledge the rest.
+      // the newest outcome overall can still be news when it is actionable:
+      // a failure, or a completion whose missing-category summary says rows
+      // still need a category (that toast is a warning, not stale success).
+      // Everything else is silently acknowledged.
       // "Overall" includes an outcome this tab observed live before the
       // bootstrap resolved: a completion acked in-memory may be newer than the
       // bootstrap snapshot and still supersedes an older server failure.
@@ -445,6 +472,9 @@ export function ActiveImportProvider({
         liveObservedIds.add(currentImport.active.id)
       }
       const latest = allOutcomes.at(-1)
+      const latestIsActionable =
+        latest !== undefined &&
+        (latest.status === "failed" || missingCategorySummary(latest) !== "")
       const newestSeen = newestOutcomeRef.current
       const latestSuperseded =
         latest !== undefined &&
@@ -455,7 +485,7 @@ export function ActiveImportProvider({
           liveObservedIds.has(terminal.id) ||
           (!latestSuperseded &&
             terminal.id === latest?.id &&
-            terminal.status === "failed")
+            latestIsActionable)
         ) {
           announceTerminalBatch(
             terminal,

@@ -22,8 +22,9 @@ problem is discovery, not progress transport.
    deterministic `id` tie-break. Only the newest active batch is returned;
    an older active run (several can coexist) is reachable through the import
    history's **"Fortschritt anzeigen"** control — the history endpoint returns
-   the latest 50 rows **plus** up to 50 active batches, so a stuck run older than
-   those 50 is not lost. Every row is decorated with
+   the latest 50 rows **plus** up to 50 oldest and 50 newest active batches, so
+   both an old stuck run and a newer fan-out run stay reachable even when the
+   history window has moved on. Every row is decorated with
    live label counters from **one** grouped read; the endpoint runs on every
    full page load because the provider is mounted in the root layout. It
    returns no cutoff for active batches: a stuck `labeling` batch must still
@@ -47,8 +48,11 @@ problem is discovery, not progress transport.
      distinguish the two; it gets the normal import copy (a fresh browser that
      loads while the re-pointed run is still active can detect the later
      `completedAt` change and still announces a re-categorization). Writes are read-merge-write, keeping the newer marker when two
-     tabs advanced the same batch; reads treat a marker at the same or a newer
-     timestamp as already acknowledging an older snapshot. The store keeps the
+     tabs advanced the same batch. Reads treat a marker at the same or a newer
+     timestamp as already acknowledging an older snapshot, with one explicit
+     exception: a different status at the same millisecond is a real
+     transition (a post-completion failure must still be announced), and at
+     equal timestamps a failure marker wins a merge. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to
      `sessionStorage`; both copies carry `savedAt` for diagnostics — reads
      union both. Acknowledgment reads merge
@@ -88,7 +92,11 @@ problem is discovery, not progress transport.
      union to the same bound and treat a persisted epoch as covering the same or an older
      snapshot, and only a higher live epoch as a new run, so a stale tab
      cannot resurrect a batch dismissed for a newer run (an explicit
-     "Fortschritt anzeigen" still clears it). Each entry's `entryAt` makes the
+     "Fortschritt anzeigen" still clears it). The provider listens for
+     `storage` events on the import keys, so another tab's dismissal/show is
+     reflected in a visible pill immediately (a terminal poll with unchanged
+     data does not otherwise re-render); a deliberate in-memory show/dismiss in
+     this tab still wins for the rest of the tab session. Each entry's `entryAt` makes the
      last explicit action win when a queued show flushes after another tab's
      later dismissal. An explicit show also records a tombstone in
      `geldlage.import.dismissed-removed.<storageId>`
@@ -105,15 +113,20 @@ problem is discovery, not progress transport.
    older than a minute carry the outcome's relative age so a stale outcome is
    not mistaken for a live one, whichever path surfaced it. A first visit (no
    store yet) silently acknowledges the history and surfaces only the newest
-   outcome when it is a failure, so a new device does not replay stale success
-   toasts; the comparison includes a terminal this tab observed live before
-   the bootstrap response, so an older failure cannot follow it. A freshly
-   loaded page writes an empty store so the next completion is not mistaken
-   for a first visit.
+   outcome when it is actionable — a failure, or a completion whose
+   missing-category summary says rows still need a category — so a new device
+   does not replay stale success toasts; the comparison includes a terminal
+   this tab observed live before the bootstrap response, so an older failure
+   cannot follow it. A freshly loaded page writes an empty store so the next
+   completion is not mistaken for a first visit.
 
 4. **Observation, not just display.** Up to 25 locally started batches stay
-   observed for the tab session (the oldest is evicted; single-flight keeps
-   the active set tiny), and the discovered batch is observed independently.
+   observed for the tab session (the oldest is evicted), and the discovered
+   batch is observed independently. Single-flight bounds concurrent import
+   jobs, not a lagging labeling backlog, so the cap is a deliberate
+   response/request bound: an evicted active run still appears in history
+   (restore while active) and its terminal outcome is replayed by the next
+   page-load bootstrap if it completes inside the outcome window.
    A row that 404s is dropped instead of leaving an invisible active pill.
    Dismissing the pill does not stop its 1 Hz poll, so a
    completion/failure still toasts after dismissal or after a newer local

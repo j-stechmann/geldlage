@@ -205,12 +205,25 @@ function ActiveImportCard() {
   const missingSummary = missingCategorySummary(batch)
   const age = terminal ? importOutcomeAge(batch.updatedAt) : ""
   const ageSuffix = age ? ` · ${age}` : ""
+  // A `labeling` row with a completion epoch is a label-only re-run (label
+  // deletion/rule apply/manual retry), not a fresh import: the original import
+  // counts are no longer the story, so show the re-categorization copy and
+  // only the label bar.
+  const rerunLabeling =
+    !terminal && batch.status === "labeling" && batch.completedAt !== null
+  const showRowProgress =
+    batch.status === "parsing" || batch.status === "importing"
+  const showLabelProgress =
+    batch.status === "labeling" || batch.status === "importing"
 
   return (
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
-          <CardTitle className="min-w-0 truncate text-base">
+          <CardTitle
+            className="min-w-0 truncate text-base"
+            title={batch.fileName}
+          >
             {batch.fileName}
           </CardTitle>
           <Badge
@@ -232,6 +245,8 @@ function ActiveImportCard() {
         <CardDescription>
           {batchRecompleted && batch.status === "completed" ? (
             <>Kategorien erneut ermittelt</>
+          ) : rerunLabeling ? (
+            <>Kategorien werden erneut ermittelt…</>
           ) : batch.status === "parsing" && batch.rowsTotal === 0 ? (
             <>CSV wird gelesen…</>
           ) : (
@@ -250,7 +265,7 @@ function ActiveImportCard() {
       <CardContent className="space-y-3">
         {!terminal && polling && (
           <>
-            {batch.rowsTotal > 0 && (
+            {showRowProgress && batch.rowsTotal > 0 && (
               <div>
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                   <span>Zeilen</span>
@@ -265,7 +280,7 @@ function ActiveImportCard() {
                 />
               </div>
             )}
-            {batch.labelsTotal > 0 && (
+            {showLabelProgress && batch.labelsTotal > 0 && (
               <div>
                 <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                   <span>Kategorisierung</span>
@@ -400,7 +415,10 @@ function HistoryTable() {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">
+                      <p
+                        className="truncate text-sm font-medium"
+                        title={b.fileName}
+                      >
                         {b.fileName}
                       </p>
                       <p className="text-xs text-muted-foreground">
@@ -425,6 +443,13 @@ function HistoryTable() {
                           {importErrorText(b.error)}
                         </p>
                       )}
+                      {!isTerminalImportStatus(b.status) &&
+                      !isPollableImportStatus(b.status) ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Dieser Import-Status wird von dieser Version nicht
+                          unterstützt.
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {isPollableImportStatus(b.status) &&
@@ -500,8 +525,8 @@ export default function ImportsPage() {
         <ImportDropzone />
         <ActiveImportCard />
       </div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 text-sm text-muted-foreground">
           Konfiguration: LLM-URL (llama-server) und Kategoriensprache werden
           über Umgebungsvariablen gesetzt (LLM_BASE_URL, LLM_LANGUAGE).
         </p>

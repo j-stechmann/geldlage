@@ -18,6 +18,7 @@ import {
   mergeAckStores,
   readAckStore,
   readDismissed,
+  removeAcknowledged,
   removeDismissed,
   withAcknowledged,
   writeAckStore,
@@ -633,7 +634,7 @@ describe("import progress discovery", () => {
       { url: "/api/imports/batch-1", json: active },
     ])
 
-    const { queryClient } = renderWithQuery(
+    renderWithQuery(
       createElement(
         "div",
         null,
@@ -652,8 +653,9 @@ describe("import progress discovery", () => {
     const page = screen.getByText("page")
     dismiss.focus()
     fireEvent.focusIn(dismiss, { relatedTarget: page })
-    // Another tab dismissed the same run; the next render hides the pill
-    // without going through this tab's dismiss button.
+    // Another tab dismissed the same run; its localStorage write raises a
+    // storage event, so this tab re-reads immediately even though the 1 Hz
+    // query keeps returning structurally identical data.
     localStorage.setItem(
       DISMISSED_KEY_1,
       JSON.stringify({
@@ -662,10 +664,9 @@ describe("import progress discovery", () => {
       })
     )
     act(() => {
-      queryClient.setQueryData(["import", active.id], {
-        ...active,
-        labelsDone: active.labelsDone + 1,
-      })
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: DISMISSED_KEY_1 })
+      )
     })
     await waitFor(() =>
       expect(
@@ -675,6 +676,47 @@ describe("import progress discovery", () => {
       ).not.toBeInTheDocument()
     )
     await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
+  })
+
+  it("re-shows a cross-tab dismissal without waiting for an unrelated render", async () => {
+    const active = batch()
+    localStorage.setItem(
+      DISMISSED_KEY_1,
+      JSON.stringify({
+        version: 1,
+        entries: [{ id: active.id, completedAt: active.completedAt }],
+      })
+    )
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active },
+    ])
+
+    renderProvider()
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: /Import-Fortschritt ausblenden/,
+        })
+      ).not.toBeInTheDocument()
+    )
+
+    // The other tab's "Fortschritt anzeigen" clears the entry and writes the
+    // removal tombstone; the storage event must reveal the still-active pill
+    // here even though this tab's poll returns the same row.
+    act(() => removeDismissed(STORAGE_ID_1, active.id))
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: DISMISSED_KEY_1 })
+      )
+    })
+
+    expect(
+      await screen.findByRole("button", {
+        name: /Import-Fortschritt ausblenden/,
+      })
+    ).toBeInTheDocument()
   })
 
   it("resets a prior dismiss when the same pill node shows another batch", async () => {
@@ -965,8 +1007,14 @@ describe("import progress discovery", () => {
     )
 
     // The raw status stays visible in history, but "Fortschritt anzeigen"
-    // would promise progress for a row this build cannot poll.
+    // would promise progress for a row this build cannot poll. The German hint
+    // is still reachable after reload, without needing an active pill/card.
     expect(await screen.findByText("queued")).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        "Dieser Import-Status wird von dieser Version nicht unterstützt."
+      )
+    ).toBeInTheDocument()
     expect(
       screen.queryByRole("button", {
         name: "Fortschritt anzeigen: queued.csv",
@@ -1002,7 +1050,91 @@ describe("import progress discovery", () => {
       screen.getAllByText(
         "Dieser Import-Status wird von dieser Version nicht unterstützt."
       )
+    ).toHaveLength(3)
+  })
+
+  it("shows a label-only re-run without replaying the original import counts", async () => {
+    // completedAt non-null while still labeling = label deletion / rule apply /
+    // retry re-pointed an already-completed import. The original import counts
+    // are not the current story, and the row bar would be a misleading 100 %.
+    const rerun = batch({
+      status: "labeling",
+      completedAt: "2026-01-01T09:00:00.000Z",
+      labelsDone: 2,
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery({ active: rerun }) },
+      { url: "/api/imports/batch-1", json: rerun },
+      { url: "/api/imports/history", json: { batches: [rerun] } },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    expect(
+      await screen.findAllByText("Kategorien werden erneut ermittelt…")
     ).toHaveLength(2)
+    expect(screen.queryByText(/10 Zeilen/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("progressbar", {
+        name: "Zeilen in der Import-Karte",
+      })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("progressbar", {
+        name: "Kategorisierung in der Import-Karte",
+      })
+    ).toBeInTheDocument()
+  })
+
+  it("refreshes the history as soon as a completion is announced", async () => {
+    const success = vi.spyOn(toast, "success")
+    const active = batch({
+      status: "labeling",
+      updatedAt: "2026-01-01T10:00:00.000Z",
+    })
+    const completed = batch({
+      status: "completed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+      completedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const { calls } = stubFetch([
+      { url: "/api/imports/current", json: discovery({ active }) },
+      { url: "/api/imports/batch-1", json: active, once: true },
+      { url: "/api/imports/batch-1", json: completed },
+      { url: "/api/imports/history", json: { batches: [active] } },
+    ])
+
+    const { queryClient } = renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.url.includes("/api/imports/history"))
+      ).toHaveLength(1)
+    )
+    await screen.findAllByText("Kategorien werden ermittelt…")
+    void queryClient.invalidateQueries({ queryKey: ["import", "batch-1"] })
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    // The terminal invalidation must refetch history immediately instead of
+    // leaving a stale "Kategorisierung" row with a bogus restore control.
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.url.includes("/api/imports/history"))
+      ).toHaveLength(2)
+    )
   })
 
   it("shows a retryable error instead of an empty history after a fetch failure", async () => {
@@ -1220,6 +1352,33 @@ describe("import progress discovery", () => {
       expect(storedAcks()?.batches[completed.id]).toBe(marker(completed))
     )
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it("surfaces a completed first visit whose rows still need a category", async () => {
+    const warning = vi.spyOn(toast, "warning")
+    const success = vi.spyOn(toast, "success")
+    const completed = batch({
+      status: "completed",
+      labelsTotal: 10,
+      labelsDone: 7,
+      labelsFailed: 1,
+    })
+    stubFetch([
+      {
+        url: "/api/imports/current",
+        json: discovery({ recentOutcomes: [completed] }),
+      },
+    ])
+
+    renderProvider()
+
+    await waitFor(() => expect(warning).toHaveBeenCalledTimes(1))
+    expect(warning.mock.calls[0]?.[0]).toBe("Import abgeschlossen")
+    expect(warning.mock.calls[0]?.[1]?.description).toContain(
+      "3 Zeilen ohne Kategorie, davon 1 fehlgeschlagen"
+    )
+    expect(success).not.toHaveBeenCalled()
+    expect(storedAcks()?.batches[completed.id]).toBe(marker(completed))
   })
 
   it("surfaces only the newest failure when it is the newest outcome", async () => {
@@ -1980,7 +2139,7 @@ describe("import progress discovery", () => {
     renderProvider()
 
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
   })
 
@@ -2442,7 +2601,7 @@ describe("import progress discovery", () => {
     // query from the labels page itself, not only from a manual test call.
     await waitFor(() => expect(batchCalls()).toBeGreaterThan(1))
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
   })
 
@@ -2504,7 +2663,7 @@ describe("import progress discovery", () => {
     // The dismissal covered the snapshot's run; the live row completed again
     // (a new epoch), so this run shows.
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
   })
 
@@ -2609,7 +2768,7 @@ describe("import progress discovery", () => {
     renderProvider()
 
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
   })
 
@@ -3260,7 +3419,7 @@ describe("import progress discovery", () => {
     // The restored row is active; a terminal cached query must not keep the
     // pill on the old summary and suppress the resumed 1 Hz poll.
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
     const batchCalls = () =>
       calls.filter((call) => call.url.includes("/api/imports/batch-1")).length
@@ -3313,7 +3472,7 @@ describe("import progress discovery", () => {
     )
 
     expect(
-      await screen.findByText("Kategorien werden ermittelt…")
+      await screen.findByText("Kategorien werden erneut ermittelt…")
     ).toBeInTheDocument()
     // The history row is the newer re-point; the cached live snapshot still
     // carries the previous completion epoch.
@@ -4762,6 +4921,87 @@ describe("import browser store", () => {
     ) as { ids?: Record<string, number> }
     expect(stored.ids).toMatchObject({ "other-id": 5 })
     expect(stored.ids).not.toHaveProperty("batch-a")
+  })
+
+  it("preserves a dismissal another tab writes during a dismissal write", () => {
+    const base = localStorage
+    const concurrent = JSON.stringify({
+      version: 1,
+      savedAt: 1,
+      entries: [{ id: "other-id", completedAt: "2026-01-01T12:00:00.000Z" }],
+    })
+    let dismissedReads = 0
+    const storage: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      key: (index: number) => base.key(index),
+      removeItem: (key: string) => base.removeItem(key),
+      setItem: (key: string, value: string) => base.setItem(key, value),
+      getItem: (key: string) => {
+        if (key !== DISMISSED_KEY_1) return base.getItem(key)
+        dismissedReads++
+        // The initial snapshot is empty; by the final write another tab has
+        // added an entry for an unrelated id.
+        return dismissedReads === 2 ? concurrent : base.getItem(key)
+      },
+    }
+    vi.stubGlobal("localStorage", storage)
+
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-a", completedAt: null }])
+
+    const ids = (readDismissed(STORAGE_ID_1) ?? []).map((entry) => entry.id)
+    expect(ids).toContain("batch-a")
+    expect(ids).toContain("other-id")
+  })
+
+  it("preserves an acknowledgment another tab writes during a removal", () => {
+    const base = localStorage
+    const target = batch({ id: "target", status: "completed" })
+    const concurrent = batch({
+      id: "concurrent",
+      status: "completed",
+      updatedAt: "2026-01-01T12:00:00.000Z",
+    })
+    base.setItem(
+      ACK_KEY_1,
+      JSON.stringify({ version: 1, batches: { [target.id]: marker(target) } })
+    )
+    let ackReads = 0
+    const storage: Storage = {
+      get length() {
+        return base.length
+      },
+      clear: () => base.clear(),
+      key: (index: number) => base.key(index),
+      removeItem: (key: string) => base.removeItem(key),
+      setItem: (key: string, value: string) => base.setItem(key, value),
+      getItem: (key: string) => {
+        if (key !== ACK_KEY_1) return base.getItem(key)
+        ackReads++
+        if (ackReads === 1) return base.getItem(key)
+        if (ackReads === 2) {
+          return JSON.stringify({
+            version: 1,
+            batches: {
+              [target.id]: marker(target),
+              [concurrent.id]: marker(concurrent),
+            },
+          })
+        }
+        return base.getItem(key)
+      },
+    }
+    vi.stubGlobal("localStorage", storage)
+
+    const result = removeAcknowledged(STORAGE_ID_1, target.id, target.updatedAt)
+
+    expect(result?.batches).not.toHaveProperty(target.id)
+    expect(result?.batches[concurrent.id]).toBe(marker(concurrent))
+    expect(readAckStore(STORAGE_ID_1)?.batches).toEqual({
+      [concurrent.id]: marker(concurrent),
+    })
   })
 
   it("merges markers from both storage copies instead of dropping one", () => {

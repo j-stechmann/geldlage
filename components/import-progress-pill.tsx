@@ -85,6 +85,10 @@ export function ImportProgressPill() {
   const batchId = batch?.id
   const batchStatus = batch?.status
   const fileName = batch?.fileName
+  // completedAt survives a re-point, so labeling with an epoch is a
+  // label-only re-run; the live status and badge should say so like the card.
+  const rerunLabeling =
+    batch?.status === "labeling" && batch.completedAt !== null
 
   const pillStyle = useMemo<React.CSSProperties>(
     () => ({
@@ -194,10 +198,14 @@ export function ImportProgressPill() {
     node.textContent =
       batchId && batchStatus && fileName && !isTerminalImportStatus(batchStatus)
         ? isPollableImportStatus(batchStatus)
-          ? `Import ${fileName}: ${importStageLabel(batchStatus)}`
+          ? `Import ${fileName}: ${
+              rerunLabeling
+                ? "Kategorien werden erneut ermittelt…"
+                : importStageLabel(batchStatus)
+            }`
           : `Import ${fileName}: Unbekannter Import-Status`
         : ""
-  }, [batchId, batchStatus, fileName])
+  }, [batchId, batchStatus, fileName, rerunLabeling])
 
   // Only a known active stage keeps running in the background; terminal and
   // unknown-status pills are hints, so hiding one must not promise progress.
@@ -336,7 +344,9 @@ export function ImportProgressPill() {
         aria-live="polite"
       />
       <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="truncate text-sm font-medium">{batch.fileName}</p>
+        <p className="truncate text-sm font-medium" title={batch.fileName}>
+          {batch.fileName}
+        </p>
         <div className="flex items-center gap-2">
           <Badge
             variant={
@@ -349,9 +359,11 @@ export function ImportProgressPill() {
           >
             {batchRecompleted && batch.status === "completed"
               ? "Kategorisierung abgeschlossen"
-              : terminal || isPollableImportStatus(batch.status)
-                ? importStageLabel(batch.status)
-                : `Unbekannter Status (${batch.status})`}
+              : rerunLabeling
+                ? "Kategorien werden erneut ermittelt…"
+                : terminal || isPollableImportStatus(batch.status)
+                  ? importStageLabel(batch.status)
+                  : `Unbekannter Status (${batch.status})`}
           </Badge>
           {dismissButton(dismissIsHint)}
         </div>

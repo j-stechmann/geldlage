@@ -604,8 +604,12 @@ function ensureActiveImportIndex(db: Db) {
   const expected = schema.ACTIVE_IMPORT_STATUS_SQL.replace(/["`]/g, "")
     .replace(/\s+/g, "")
     .toLowerCase()
-  const stored = normalizedSql?.match(/where\(?statusin\(([^)]*)\)\)?/)?.[1]
-  if (row && columnsMatch && stored === expected) return
+  // Compare the whole index SQL, not just the status list: a partial index
+  // carrying an extra predicate (e.g. `AND created_at IS NOT NULL`) has the
+  // right columns/statuses but SQLite cannot prove it for the active query, so
+  // it must be rebuilt too.
+  const expectedSql = `createindex${name}onimport_batches(user_id,created_at,id)wherestatusin(${expected})`
+  if (row && columnsMatch && normalizedSql === expectedSql) return
   db.run(`DROP INDEX IF EXISTS ${name}`)
   db.run(
     `CREATE INDEX IF NOT EXISTS ${name} ON import_batches (user_id, created_at, id) WHERE status IN (${schema.ACTIVE_IMPORT_STATUS_SQL})`

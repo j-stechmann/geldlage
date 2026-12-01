@@ -113,6 +113,22 @@ describe("GET /api/imports/current", () => {
     expect(res.status).toBe(401)
   })
 
+  it("rejects a recycled uid even when the old uid still exists", async () => {
+    // The real fresh-start case: a cookie carries the old numeric uid (userA)
+    // with the surviving identity pair of the new owner (userB). userA still
+    // exists in this fixture, so only the uid↔identity ownership check can
+    // reject it.
+    const res = await getCurrentImport(
+      await authedRequest(
+        "http://test/api/imports/current",
+        userA,
+        {},
+        TEST_SUBJECT_2
+      )
+    )
+    expect(res.status).toBe(401)
+  })
+
   it("rejects a stale session on the history read too", async () => {
     const res = await getHistory(
       await authedRequest(
@@ -512,6 +528,39 @@ describe("GET /api/imports/current", () => {
       "oldest-stuck"
     )
     expect(body.batches).toHaveLength(52)
+  })
+
+  it("keeps both ends of a large active set beyond the newest rows", async () => {
+    // 60 active runs plus 50 newer terminal rows: the recent window holds only
+    // terminal rows, so both active queries contribute. Oldest 50 + newest 50
+    // overlap enough to cover all 60 here.
+    for (let i = 0; i < 60; i++) {
+      seedBatch(
+        userA,
+        `active-${String(i).padStart(2, "0")}`,
+        "labeling",
+        `2026-01-01T10:${String(i).padStart(2, "0")}:00.000Z`
+      )
+    }
+    for (let i = 0; i < 50; i++) {
+      seedBatch(
+        userA,
+        `done-${String(i).padStart(2, "0")}`,
+        "completed",
+        `2026-02-01T12:${String(i).padStart(2, "0")}:00.000Z`
+      )
+    }
+
+    const res = await getHistory(
+      await authedRequest("http://test/api/imports/history", userA)
+    )
+    const body = await res.json()
+    const ids = new Set(body.batches.map((b: { id: string }) => b.id))
+
+    expect(body.batches).toHaveLength(110)
+    for (let i = 0; i < 60; i++) {
+      expect(ids).toContain(`active-${String(i).padStart(2, "0")}`)
+    }
   })
 
   it("breaks history creation-time ties deterministically", async () => {
