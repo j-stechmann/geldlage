@@ -504,7 +504,10 @@ batch file it re-opens, focuses the restored pill, and hiding the pill moves
 focus to that restore control when the imports row is on screen, otherwise to
 the control that had keyboard focus before the pill was entered, and only as a
 last resort to the `<main>` landmark (the dismiss control never strands focus
-on `<body>` or jumps a keyboard user back to the top).
+on `<body>` or jumps a keyboard user back to the top). The loading pill keeps
+focus on its replacement dismiss control when the row arrives, and a
+successful history retry focuses the stable "Import-Verlauf" heading instead
+of dropping the focused retry button.
 The pill sits
 at `z-30` — below dialogs/sheets and the full-screen mobile agent dock
 (`z-50`), above page content. On desktop it centers over the page column, not

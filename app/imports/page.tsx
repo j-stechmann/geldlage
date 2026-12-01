@@ -279,12 +279,25 @@ function HistoryTable() {
     }
   )
 
+  const retryHistory = async () => {
+    const result = await refetch()
+    // A successful retry unmounts the focused button; move focus to the
+    // stable card heading instead of dropping it to <body>.
+    if (!result.isError) {
+      requestAnimationFrame(() =>
+        document
+          .getElementById("import-history-title")
+          ?.focus({ preventScroll: true })
+      )
+    }
+  }
+
   const historyError = (message: string) => (
     <div className="flex flex-wrap items-center justify-between gap-2 py-3">
       <p role="alert" className="text-sm text-destructive">
         {message}
       </p>
-      <Button variant="outline" size="sm" onClick={() => void refetch()}>
+      <Button variant="outline" size="sm" onClick={() => void retryHistory()}>
         Erneut versuchen
       </Button>
     </div>
@@ -293,7 +306,13 @@ function HistoryTable() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Import-Verlauf</CardTitle>
+        <CardTitle
+          id="import-history-title"
+          tabIndex={-1}
+          className="w-fit rounded-sm text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Import-Verlauf
+        </CardTitle>
       </CardHeader>
       <CardContent>
         {isLoading ? (

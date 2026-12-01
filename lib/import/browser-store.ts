@@ -207,12 +207,16 @@ function mergeDismissedCopies(copies: DismissedEntry[][]): DismissedEntry[] {
  * a union can never grow past the documented 50-entry bound.
  */
 function trimDismissedEntries(entries: DismissedEntry[]): DismissedEntry[] {
-  if (entries.length <= MAX_TRACKED_DISMISSALS) return entries
+  // Always sort: a caller that reserves room for newly dismissed ids needs
+  // the newest existing epochs at the end even when the store is below cap.
   return entries
     .map((entry, index) => ({
       entry,
       index,
-      time: entry.completedAt ?? "",
+      // A null epoch is a first run that has never completed; it is active
+      // (and must keep hiding the pill), so never sort it behind completed
+      // epochs. Equal/null entries keep insertion order.
+      time: entry.completedAt ?? "\uffff",
     }))
     .sort((a, b) =>
       a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1
@@ -239,25 +243,41 @@ export function writeDismissed(
   storageId: string,
   newlyDismissed: DismissedEntry[]
 ) {
+  // Merge first, then protect only ids that are actually new: reserving a
+  // slot for an id that replaces/skips an existing entry would evict an
+  // unrelated dismissal for nothing.
+  const existing = mergeDismissedCopies(readDismissedCopies(storageId))
+  const existingIds = new Set(existing.map((entry) => entry.id))
   const merged = new Map<string, DismissedEntry>()
-  for (const entry of mergeDismissedCopies(readDismissedCopies(storageId))) {
-    merged.set(entry.id, entry)
-  }
+  for (const entry of existing) merged.set(entry.id, entry)
+  const newIds = new Set<string>()
   for (const entry of newlyDismissed) {
-    const existing = merged.get(entry.id)
+    const current = merged.get(entry.id)
     // A stale tab must not replace a newer completion epoch with an older one
     // (or with an un-completed `null`): the higher epoch is the newer run.
-    if (existing && (existing.completedAt ?? "") > (entry.completedAt ?? "")) {
+    if (current && (current.completedAt ?? "") > (entry.completedAt ?? "")) {
       continue
     }
-    // Re-insert so trim keeps the most recently dismissed ids; entries for
-    // other batches keep their own completion epoch.
+    if (!existingIds.has(entry.id)) newIds.add(entry.id)
     merged.delete(entry.id)
     merged.set(entry.id, entry)
   }
+  const newEntries = [...merged.values()].filter((entry) =>
+    newIds.has(entry.id)
+  )
+  const oldEntries = [...merged.values()].filter(
+    (entry) => !newIds.has(entry.id)
+  )
+  const keepOld = Math.max(0, MAX_TRACKED_DISMISSALS - newEntries.length)
+  const sortedOld = trimDismissedEntries(oldEntries)
+  const keptOld =
+    keepOld === 0
+      ? []
+      : sortedOld.slice(Math.max(0, sortedOld.length - keepOld))
+  const entries = [...keptOld, ...trimDismissedEntries(newEntries)]
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries: trimDismissedEntries([...merged.values()]),
+    entries,
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -430,11 +450,19 @@ export function readAckStore(storageId: string): AckStore | null {
  * the upload's 202 can arrive after the bootstrap, so the live poll must be
  * able to announce the just-finished import instead of finding its own ack.
  */
-export function removeAcknowledged(storageId: string, id: string) {
+export function removeAcknowledged(
+  storageId: string,
+  id: string,
+  suppressedAt: string
+) {
   const key = ackStorageKey(storageId)
   for (const area of ["local", "session"] as const) {
     const store = parseAckStore(readRaw(area, key))
-    if (!store || !Object.hasOwn(store.batches, id)) continue
+    const marker = store?.batches[id]
+    if (!store || marker === undefined) continue
+    // Another tab may have advanced this batch to a newer completion since
+    // the first-visit snapshot; never delete that newer marker.
+    if (markerTime(marker) > suppressedAt) continue
     delete store.batches[id]
     writeRaw(area, key, JSON.stringify({ ...store, savedAt: Date.now() }))
   }

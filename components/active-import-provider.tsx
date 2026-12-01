@@ -203,7 +203,9 @@ export function ActiveImportProvider({
    * upload's 202 arrives later and starts polling one of them, that is live
    * news for this tab, not history: drop the marker so the query announces.
    */
-  const firstVisitSuppressedIdsRef = React.useRef<Set<string>>(new Set())
+  const firstVisitSuppressedIdsRef = React.useRef<Map<string, string>>(
+    new Map()
+  )
   /** Newest terminal outcome observed in this tab (acked or not). */
   const newestOutcomeRef = React.useRef<Pick<
     ImportBatchRow,
@@ -373,7 +375,10 @@ export function ActiveImportProvider({
         } else {
           ackStoreRef.current = withAcknowledged(ackStoreRef.current, terminal)
           if (firstVisit) {
-            firstVisitSuppressedIdsRef.current.add(terminal.id)
+            firstVisitSuppressedIdsRef.current.set(
+              terminal.id,
+              terminal.updatedAt
+            )
           }
         }
       }
@@ -540,10 +545,20 @@ export function ActiveImportProvider({
     // A local upload's 202 can arrive after the first-visit bootstrap already
     // silently acknowledged the batch as history. The user started it in this
     // tab, so let the live query announce the terminal outcome.
-    if (firstVisitSuppressedIdsRef.current.delete(batchId)) {
+    const suppressedAt = firstVisitSuppressedIdsRef.current.get(batchId)
+    if (suppressedAt !== undefined) {
+      firstVisitSuppressedIdsRef.current.delete(batchId)
       delete ackStoreRef.current.batches[batchId]
       const storageId = storageIdRef.current
-      if (storageId !== null) removeAcknowledged(storageId, batchId)
+      if (storageId !== null) {
+        removeAcknowledged(storageId, batchId, suppressedAt)
+        // Another tab may have advanced this batch while the 202 was in
+        // flight; merge its newer marker back instead of replaying.
+        const stored = readAckStore(storageId)
+        if (stored) {
+          ackStoreRef.current = mergeAckStores(ackStoreRef.current, stored)
+        }
+      }
     }
     setManualBatchId(batchId)
     setObservedManualIds((prev) => {

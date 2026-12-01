@@ -34,9 +34,13 @@ import {
 export function ImportProgressPill() {
   const { batch, activeBatchId, clearActive } = useActiveImport()
   const statusRef = useRef<HTMLSpanElement>(null)
+  const pillNodeRef = useRef<HTMLDivElement | null>(null)
   /** Control that had focus before the keyboard user entered the pill. */
   const returnFocusRef = useRef<HTMLElement | null>(null)
+  /** Whether focus was inside the pill when its subtree last rendered. */
+  const hadPillFocusRef = useRef(false)
   const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
+    hadPillFocusRef.current = true
     const previous = event.relatedTarget as HTMLElement | null
     if (previous && !event.currentTarget.contains(previous)) {
       returnFocusRef.current = previous === document.body ? null : previous
@@ -44,6 +48,14 @@ export function ImportProgressPill() {
       // Pointer focus (or a programmatic focus with no predecessor) must not
       // reuse a stale element from an earlier keyboard session.
       returnFocusRef.current = null
+    }
+  }
+  const forgetFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Node | null
+    // A null relatedTarget is also what an unmounting focused subtree reports;
+    // keep the flag so the replacement control can inherit focus below.
+    if (next && !event.currentTarget.contains(next)) {
+      hadPillFocusRef.current = false
     }
   }
   const batchId = batch?.id
@@ -61,6 +73,7 @@ export function ImportProgressPill() {
   // Publish the live height for the toast offset and the main bottom padding.
   // React 19 ref cleanup runs when the node unmounts (status switch, dismiss).
   const setPillNode = useCallback((node: HTMLDivElement | null) => {
+    pillNodeRef.current = node
     if (!node) return
     const root = document.documentElement
     const update = () => {
@@ -80,6 +93,26 @@ export function ImportProgressPill() {
       root.style.removeProperty("--import-pill-height")
     }
   }, [])
+
+  // If focus was inside the pill when its subtree was replaced (the loading
+  // button becomes the normal dismiss button, or a status branch swaps it),
+  // React unmounts the focused node and browsers drop focus to <body>. Put it
+  // on the replacement control instead of losing the keyboard position.
+  useEffect(() => {
+    if (!hadPillFocusRef.current) return
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== document.documentElement
+    ) {
+      return
+    }
+    const node = pillNodeRef.current
+    if (!node) return
+    const button = node.querySelector<HTMLButtonElement>("button")
+    ;(button ?? node).focus({ preventScroll: true })
+  }, [batchId, batchStatus])
 
   // Announce discovery and stage changes, never the 1 Hz counter updates.
   // The live region is inserted empty; writing text after mount guarantees a
@@ -173,6 +206,7 @@ export function ImportProgressPill() {
         role="region"
         aria-label="Import-Fortschritt"
         onFocus={rememberFocus}
+        onBlur={forgetFocus}
         ref={setPillNode}
         style={pillStyle}
         // Below dialogs/sheets and the mobile agent dock (z-50), above content.
@@ -210,6 +244,7 @@ export function ImportProgressPill() {
       role="region"
       aria-label="Import-Fortschritt"
       onFocus={rememberFocus}
+      onBlur={forgetFocus}
       ref={setPillNode}
       style={pillStyle}
       // Below dialogs/sheets and the mobile agent dock (z-50), above content.

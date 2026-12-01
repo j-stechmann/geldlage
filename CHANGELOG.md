@@ -20,8 +20,8 @@
   page, lifts and shifts the toast stack clear of the dock (top-center while
   the full-screen mobile dock is open), shows a dismissible loading state, and
   moves focus when shown or hidden. Retrying exhausted labels re-points owning
-  completed batches so the pill resumes instead of showing a stale terminal
-  count. Persisted/upload errors render in German:
+  completed or failed batches (clearing a stale failure) so the pill resumes
+  instead of showing a stale terminal count. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic
   sentence (the raw detail stays in the server log). See
   [docs/frontend.md](docs/frontend.md) and
