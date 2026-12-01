@@ -260,7 +260,7 @@ describe("import progress discovery", () => {
       status: "labeling",
       labelsDone: 3,
     })
-    stubFetch([
+    const { calls } = stubFetch([
       { url: "/api/imports/current", json: discovery({ active }) },
       { url: "/api/imports/batch-1", json: active, once: true },
       { url: "/api/imports/batch-1", json: advanced },
@@ -283,9 +283,19 @@ describe("import progress discovery", () => {
       characterData: true,
       subtree: true,
     })
-    // The next 1 Hz poll only advances labelsDone; the stage text is unchanged
-    // and must not be rewritten (which would re-announce it).
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    // The next 1 Hz poll only advances labelsDone; wait for that response to
+    // land (progress reads 3/10) before asserting it never rewrote the live
+    // region, so a slow runner cannot make the test pass vacuously.
+    await waitFor(
+      () =>
+        expect(
+          screen.getByLabelText("Kategorisierung im Import-Fortschritt")
+        ).toHaveAttribute("aria-valuetext", "3 von 10"),
+      { timeout: 3000 }
+    )
+    expect(
+      calls.filter((call) => call.url.endsWith("/api/imports/batch-1"))
+    ).toHaveLength(2)
     observer.disconnect()
     expect(status.textContent).toBe(
       "Import umsatz.csv: Kategorien werden ermittelt…"

@@ -30,8 +30,8 @@ const MAX_TRACKED_DISMISSALS = 50
 export interface AckStore {
   /**
    * Schema version; unknown versions are treated as "no store" (first visit).
-   * `ackedAt` was added compatibly inside version 1: an old copy without it
-   * still dedupes (fallback action time), so a bump would only lose acks.
+   * `ackedAt` was added compatibly inside version 1: a legacy copy without it
+   * still dedupes, so a bump would only lose acks.
    */
   version: number
   batches: Record<string, string>
@@ -41,7 +41,9 @@ export interface AckStore {
    * `updatedAt`: a re-pointed batch can leave a newer marker behind for a
    * batch the server no longer returns, and comparing outcome times would
    * then evict a just-acknowledged older outcome and replay it on every load.
-   * Legacy/unversioned copies derive it from the marker's timestamp.
+   * Legacy/unversioned copies carry no action time: they rank below every real
+   * acknowledgment (relative order still follows the outcome time), so a
+   * server clock ahead of the client cannot evict a fresh acknowledgment.
    */
   ackedAt: Record<string, number>
 }
