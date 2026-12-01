@@ -847,6 +847,40 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(document.activeElement).toBe(document.body))
   })
 
+  it("focuses the history heading when the user returns to the retry button", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", status: 500, json: {}, once: true },
+      { url: "/api/imports/history", json: { batches: [] }, gate },
+    ])
+
+    renderWithQuery(
+      createElement(
+        ActiveImportProvider,
+        null,
+        createElement(ImportsPage),
+        createElement(ImportProgressPill)
+      )
+    )
+
+    const retry = await screen.findByRole("button", {
+      name: "Erneut versuchen",
+    })
+    retry.focus()
+    fireEvent.click(retry)
+    act(() => retry.blur())
+    retry.focus()
+    release()
+    expect(await screen.findByText("Noch keine Imports.")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe("import-history-title")
+    )
+  })
+
   it("shows a retryable banner over cached history when a refetch fails", async () => {
     stubFetch([
       { url: "/api/imports/current", json: discovery() },

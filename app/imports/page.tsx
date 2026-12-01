@@ -316,6 +316,11 @@ function HistoryTable() {
         variant="outline"
         size="sm"
         onClick={(event) => void retryHistory(event.currentTarget)}
+        onFocus={() => {
+          // A user who moves away and returns before the request settles still
+          // owns the button at success time; do not remember the old blur.
+          retryBlurredRef.current = false
+        }}
         onBlur={() => {
           if (retryPendingRef.current) retryBlurredRef.current = true
         }}
