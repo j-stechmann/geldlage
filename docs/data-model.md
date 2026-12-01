@@ -112,16 +112,17 @@ One row per CSV upload; drives the progress UI.
 | `created_at / updated_at / completed_at`                     | TEXT           |                                                                                                                               |
 
 Indexes: `import_batches_status_idx` on `status` (startup recovery scans
-non-user-scoped active statuses) plus
-`import_batches_user_created_id_idx` on `(user_id, created_at, id)` and
-`import_batches_user_updated_id_idx` on `(user_id, updated_at, id)` for the
-ordered user-scoped reads: the page-load bootstrap
-(`GET /api/imports/current`: newest active batch, recent completed/failed outcomes) and
-the 5 s import history. The terminal window and history are sort-free; the
-active pick filters a tiny set, so it may sort those few rows after the status
-index. The id column makes the newest-first tie-break deterministic; a
-`status` prefix would force a temp B-tree because the statuses are matched
-with `IN (…)`.
+non-user-scoped active statuses);
+`import_batches_user_created_id_idx` on `(user_id, created_at, id)` for the
+5 s import history; `import_batches_user_updated_id_idx` on
+`(user_id, updated_at, id)` for the recent terminal window; and the partial
+`import_batches_user_active_created_id_idx` on `(user_id, created_at, id)
+WHERE status IN ('parsing','importing','labeling')` for the bootstrap's active
+pick. The partial index is user-scoped and already ordered, so even the
+oldest stuck `labeling` row is one range scan with no temp B-tree; the
+terminal/history reads are sort-free too. The id column makes the
+newest-first tie-break deterministic; a `status` prefix would force a temp
+B-tree because the statuses are matched with `IN (…)`.
 
 ### `categories`
 

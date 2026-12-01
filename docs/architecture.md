@@ -181,10 +181,12 @@ These hold everywhere in the codebase and are the backbone of the test suite:
   id, category, payee ([lib/db/schema.ts](../lib/db/schema.ts)).
 - `import_batches` carries a `status` index for startup recovery plus
   `(user_id, created_at, id)` / `(user_id, updated_at, id)` for the ordered
-  user-scoped reads — the page-load bootstrap and the 5 s history — so the
-  terminal/history tie-break is sort-free (the active pick filters a tiny set
-  and may sort those few rows; `tests/import-indexes.test.ts` asserts the
-  plans).
+  user-scoped reads — the 5 s history and the terminal bootstrap window — and
+  a partial `(user_id, created_at, id) WHERE status IN
+('parsing','importing','labeling')` for the active pick. The partial index
+  is user-scoped and already ordered, so even the oldest stuck `labeling`
+  row is one range scan with no temp B-tree (`tests/import-indexes.test.ts`
+  asserts the plan with and without `ANALYZE`).
 - `GET /api/transactions` caps `pageSize` at 100; imports history is limited
   to the latest 50 batches.
 - Import progress counters are computed live per read

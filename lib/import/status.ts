@@ -81,7 +81,12 @@ function lookupLabel(
   labels: Record<ImportStatus, string>,
   status: string
 ): string {
-  return (labels as Record<string, string | undefined>)[status] ?? status
+  // Object.hasOwn, not a bare index: a raw DB value like "toString" or
+  // "__proto__" would otherwise resolve to an inherited Object.prototype
+  // member (a function), which React cannot render. See the same guard in
+  // lib/agent/query/parse.ts.
+  if (!Object.hasOwn(labels, status)) return status
+  return labels[status as ImportStatus]
 }
 
 export function importStageLabel(status: string): string {

@@ -71,7 +71,7 @@ export default function RootLayout({
                   unset and this stays the normal py-6. */}
               <main
                 tabIndex={-1}
-                className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6 focus:outline-none"
+                className="@container w-full max-w-full min-w-0 flex-1 px-4 py-6 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 style={{
                   paddingBottom:
                     "calc(1.5rem + var(--import-pill-height, 0px))",

@@ -338,6 +338,16 @@ export function ActiveImportProvider({
       // "Overall" includes an outcome this tab observed live before the
       // bootstrap resolved: a completion acked in-memory may be newer than the
       // bootstrap snapshot and still supersedes an older server failure.
+      //
+      // A batch this tab is actively observing (a local upload in flight when
+      // the bootstrap was sent, or the discovered active row) is live news,
+      // not history: the first-visit suppression must never swallow its
+      // completion/failure. Otherwise the later poll sees an ack marker and
+      // the user only gets the terminal card, not the toast.
+      const liveObservedIds = new Set(observedManualIds)
+      if (currentImport.active !== null) {
+        liveObservedIds.add(currentImport.active.id)
+      }
       const latest = allOutcomes.at(-1)
       const newestSeen = newestOutcomeRef.current
       const latestSuperseded =
@@ -346,9 +356,10 @@ export function ActiveImportProvider({
         compareOutcomes(newestSeen, latest) >= 0
       for (const terminal of pending) {
         if (
-          !latestSuperseded &&
-          terminal.id === latest?.id &&
-          terminal.status === "failed"
+          liveObservedIds.has(terminal.id) ||
+          (!latestSuperseded &&
+            terminal.id === latest?.id &&
+            terminal.status === "failed")
         ) {
           announceTerminalBatch(
             terminal,
@@ -374,7 +385,13 @@ export function ActiveImportProvider({
         storageId
       )
     }
-  }, [currentImport, currentImportPending, currentImportError, queryClient])
+  }, [
+    currentImport,
+    currentImportPending,
+    currentImportError,
+    observedManualIds,
+    queryClient,
+  ])
 
   // Observe every locally started batch for the rest of this tab session, not
   // just the one currently shown: a dismissed import B must still toast when
@@ -463,16 +480,20 @@ export function ActiveImportProvider({
         ? (batchById.get(visibleDiscoveredId) ?? null)
         : null
 
-  const prevStatuses = React.useRef<Record<string, string>>({})
+  /**
+   * Last announced transition per batch. The marker includes `updatedAt`, not
+   * just status: a re-pointed batch can leave and re-enter `completed` before
+   * the next poll observes `labeling`, and a status-only check would swallow
+   * that newer completion (the ack store is already marker-keyed for this).
+   */
+  const prevMarkers = React.useRef<Record<string, string>>({})
   React.useEffect(() => {
     for (const batchId of observedIds) {
       const observed = batchById.get(batchId)
       if (!observed) continue
-      const previous = prevStatuses.current[observed.id]
-      if (
-        previous !== observed.status &&
-        isTerminalImportStatus(observed.status)
-      ) {
+      const marker = `${observed.status}:${observed.updatedAt}`
+      const previous = prevMarkers.current[observed.id]
+      if (previous !== marker && isTerminalImportStatus(observed.status)) {
         announceTerminalBatch(
           observed,
           queryClient,
@@ -493,13 +514,13 @@ export function ActiveImportProvider({
           dismissBatches([observed])
         }
       }
-      prevStatuses.current[observed.id] = observed.status
+      prevMarkers.current[observed.id] = marker
     }
-    // Drop statuses for ids no longer observed so the map cannot grow for the
+    // Drop markers for ids no longer observed so the map cannot grow for the
     // lifetime of the tab.
     const observedSet = new Set(observedIds)
-    for (const id of Object.keys(prevStatuses.current)) {
-      if (!observedSet.has(id)) delete prevStatuses.current[id]
+    for (const id of Object.keys(prevMarkers.current)) {
+      if (!observedSet.has(id)) delete prevMarkers.current[id]
     }
   }, [
     batchById,

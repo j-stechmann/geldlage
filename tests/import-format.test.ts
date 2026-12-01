@@ -113,6 +113,16 @@ describe("import status labels", () => {
     expect(importHistoryStatusLabel("queued")).toBe("queued")
   })
 
+  it("never resolves Object.prototype members as status labels", () => {
+    // A hand-edited/unknown DB row can carry a prototype key. Indexing the
+    // plain label object would return Object.prototype.constructor etc. — a
+    // function, which React cannot render as a child.
+    for (const status of ["constructor", "toString", "__proto__"]) {
+      expect(importStageLabel(status)).toBe(status)
+      expect(importHistoryStatusLabel(status)).toBe(status)
+    }
+  })
+
   it("partitions every canonical status into disjoint active/terminal sets", () => {
     for (const status of IMPORT_STATUSES) {
       const active = (ACTIVE_IMPORT_STATUSES as readonly string[]).includes(

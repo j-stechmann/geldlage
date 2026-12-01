@@ -17,12 +17,23 @@
   running, stale replayed toasts carry their relative age, and the
   missing-category count singularizes as "1 Zeile ohne Kategorie". The pill
   centers clear of the desktop agent dock, reserves its measured height in the
-  page, lifts the toast stack by it, shows a dismissible loading state, and
-  moves focus when shown or hidden. Persisted/upload errors render in German:
+  page, lifts and shifts the toast stack clear of the dock (top-center while
+  the full-screen mobile dock is open), shows a dismissible loading state, and
+  moves focus when shown or hidden. Retrying exhausted labels re-points owning
+  completed batches so the pill resumes instead of showing a stale terminal
+  count. Persisted/upload errors render in German:
   known messages are mapped, and unrecognized details fall back to a generic
   sentence (the raw detail stays in the server log). See
   [docs/frontend.md](docs/frontend.md) and
   [ADR-0039](docs/adr/adr-0039-import-progress-restore.md).
+
+### Fixed
+
+- **identity-safe route sessions**: `requireSession` now also verifies that a
+  stateless JWT's `uid` still belongs to its `(issuer, subject)` row, so an
+  old cookie that survived a fresh-start wipe cannot read or write the new
+  owner of a recycled `AUTOINCREMENT` id; the import bootstrap's uid-scoped
+  rows and issuer+subject-scoped `storageId` therefore always agree.
 
 ## v1.25.0
 

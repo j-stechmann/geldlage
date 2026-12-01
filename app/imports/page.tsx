@@ -153,13 +153,16 @@ function RetryLabelingButton() {
             void queryClient.invalidateQueries({ queryKey: ["analytics"] })
             void queryClient.invalidateQueries({ queryKey: ["categories"] })
           } else {
+            // The route's `message` is a raw technical error (e.g. a SQLITE
+            // failure); keep the German-only UI and let the server log hold
+            // the detail.
             toast.error("Erneuter Versuch fehlgeschlagen", {
-              description: data.message ?? `HTTP ${res.status}`,
+              description: "Bitte versuche es erneut.",
             })
           }
         } catch {
           toast.error("Erneuter Versuch fehlgeschlagen", {
-            description: "Netzwerkfehler",
+            description: "Netzwerkfehler. Bitte erneut versuchen.",
           })
         } finally {
           setBusy(false)
@@ -195,8 +198,10 @@ function ActiveImportCard() {
   return (
     <Card>
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base">{batch.fileName}</CardTitle>
+        <div className="flex items-center justify-between gap-2">
+          <CardTitle className="min-w-0 truncate text-base">
+            {batch.fileName}
+          </CardTitle>
           <Badge
             variant={
               batch.status === "failed"
@@ -251,7 +256,7 @@ function ActiveImportCard() {
           </>
         )}
         {batch.status === "failed" && (
-          <p className="text-sm text-destructive">
+          <p className="text-sm break-words text-destructive">
             {importErrorText(batch.error)}
           </p>
         )}
@@ -262,15 +267,17 @@ function ActiveImportCard() {
 
 function HistoryTable() {
   const { showBatch, activeBatchId } = useActiveImport()
-  const { data, isLoading } = useQuery<ImportHistoryResponse>({
-    queryKey: ["imports"],
-    queryFn: async () => {
-      const res = await apiFetch("/api/imports/history")
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return res.json()
-    },
-    refetchInterval: 5000,
-  })
+  const { data, isLoading, isError, refetch } = useQuery<ImportHistoryResponse>(
+    {
+      queryKey: ["imports"],
+      queryFn: async () => {
+        const res = await apiFetch("/api/imports/history")
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      },
+      refetchInterval: 5000,
+    }
+  )
 
   return (
     <Card>
@@ -280,6 +287,15 @@ function HistoryTable() {
       <CardContent>
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Lädt…</p>
+        ) : isError && data === undefined ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 py-6">
+            <p role="alert" className="text-sm text-destructive">
+              Der Import-Verlauf konnte nicht geladen werden.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              Erneut versuchen
+            </Button>
+          </div>
         ) : (data?.batches.length ?? 0) === 0 ? (
           <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
             <FileSpreadsheet className="size-4" /> Noch keine Imports.
@@ -315,8 +331,8 @@ function HistoryTable() {
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
-                  {!isTerminalImportStatus(b.status) &&
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {isPollableImportStatus(b.status) &&
                     b.id !== activeBatchId && (
                       <Button
                         id={`import-restore-${b.id}`}

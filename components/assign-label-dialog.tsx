@@ -89,6 +89,10 @@ export function AssignLabelDialog({
         void queryClient.invalidateQueries({ queryKey: ["categories"] })
         void queryClient.invalidateQueries({ queryKey: ["labels"] })
         void queryClient.invalidateQueries({ queryKey: ["prediction"] })
+        // The import pill/history show a live `labelsTotal − labelsDone`
+        // count; a terminal query has stopped polling, so refresh it too.
+        void queryClient.invalidateQueries({ queryKey: ["import"] })
+        void queryClient.invalidateQueries({ queryKey: ["imports"] })
         onClose()
       } else {
         toast.error("Zuweisung fehlgeschlagen", {
@@ -120,6 +124,10 @@ export function AssignLabelDialog({
         void queryClient.invalidateQueries({ queryKey: ["categories"] })
         void queryClient.invalidateQueries({ queryKey: ["labels"] })
         void queryClient.invalidateQueries({ queryKey: ["prediction"] })
+        // The import pill/history show a live `labelsTotal − labelsDone`
+        // count; a terminal query has stopped polling, so refresh it too.
+        void queryClient.invalidateQueries({ queryKey: ["import"] })
+        void queryClient.invalidateQueries({ queryKey: ["imports"] })
         onClose()
       } else {
         toast.error("Erstellen fehlgeschlagen", {

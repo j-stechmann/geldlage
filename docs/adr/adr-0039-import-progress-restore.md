@@ -19,10 +19,13 @@ problem is discovery, not progress transport.
    the session identity's newest `parsing`/`importing`/`labeling` batch, plus
    the newest 10 `completed`/`failed` outcomes whose `updatedAt` (when the
    outcome became final) is in the last 24 hours, newest first with a
-   deterministic `id` tie-break. Every row is decorated with live
-   label counters from **one** grouped read; the endpoint runs on every full
-   page load because the provider is mounted in the root layout. It returns no
-   cutoff for active batches: a stuck `labeling` batch must still restore.
+   deterministic `id` tie-break. Only the newest active batch is returned;
+   an older active run (several can coexist) is reachable through the import
+   history's **"Fortschritt anzeigen"** control. Every row is decorated with
+   live label counters from **one** grouped read; the endpoint runs on every
+   full page load because the provider is mounted in the root layout. It
+   returns no cutoff for active batches: a stuck `labeling` batch must still
+   restore.
    The response shape lives in `lib/contracts/imports.ts` (ADR-0037 pattern).
 
 2. **Opaque per-identity storage namespace.** The response carries
@@ -39,8 +42,9 @@ problem is discovery, not progress transport.
      tabs advanced the same batch; reads treat a marker at the same or a newer
      timestamp as already acknowledging an older snapshot. The store keeps the
      newest 25 markers. Written to `localStorage` and mirrored to
-     `sessionStorage`; both copies carry `savedAt` and reads prefer the newer
-     one, covering private mode and a quota-blocked localStorage write.
+     `sessionStorage`; both copies carry `savedAt`. Acknowledgment reads merge
+     both copies (newest marker per batch), so private mode or a quota-blocked
+     copy cannot hide a marker the other copy still has.
    - `geldlage.import.dismissed.<storageId>` — `{version: 1, savedAt, entries}`.
      An **active** dismissal stores the batch's `completedAt` epoch; the pill
      stays hidden across reloads and stage transitions while that epoch is
@@ -56,8 +60,9 @@ problem is discovery, not progress transport.
      including a re-point, as it does for any dismissal. The store keeps the
      newest 50 entries. The imports history row for an active batch that is
      not already visible offers a **"Fortschritt anzeigen"** control that
-     removes the persisted entry (and the in-memory dismissal), focuses the
-     pill, and re-opens it (the history row itself is passed as placeholder
+     removes the persisted entry from both storage copies (when writable; the
+     in-memory dismissal always clears), focuses the pill, and re-opens it
+     (the history row itself is passed as placeholder
      data, so the pill is immediately usable and a dismissal records the run's
      real epoch). The active control is a minimize (minus) button that confirms
      "Import läuft weiter"; only a terminal/unknown-status hint uses the close

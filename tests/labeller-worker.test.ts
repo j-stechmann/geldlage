@@ -710,6 +710,20 @@ describe("retry requeue", () => {
     expect(resetFailedLabels(5, userId)).toBe(0)
     expect(getTx(belowCap)!.labelStatus).toBe("failed")
   })
+
+  it("re-points a completed batch that owns revived rows back to labeling", () => {
+    const batchId = seedBatch("completed")
+    seedTx(batchId, { labelStatus: "failed", labelAttempts: 5 })
+
+    expect(resetFailedLabels(5, userId)).toBe(1)
+    expect(
+      db
+        .select({ status: importBatches.status })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .get()?.status
+    ).toBe("labeling")
+  })
 })
 
 describe("computeLabelCounters", () => {

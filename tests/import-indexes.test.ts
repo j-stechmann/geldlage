@@ -48,6 +48,9 @@ describe("import batch indexes", () => {
         "updated_at",
         "id",
       ])
+      expect(
+        indexColumns(db, "import_batches_user_active_created_id_idx")
+      ).toEqual(["user_id", "created_at", "id"])
 
       // A dev DB that ran an intermediate unreleased build still carries
       // status-prefixed composites; migrateSchema must drop them instead of
@@ -100,13 +103,21 @@ describe("import batch indexes", () => {
         }
       })
       seed()
-      db.$client.exec("ANALYZE")
 
-      // The active pick filters a tiny set; it may sort those few rows, but
-      // it must use an index (a plain table scan would read every batch).
+      // Production does not run ANALYZE, so pin the no-stats plan first: the
+      // partial active index is user-scoped and already ordered, so even the
+      // oldest (stuck) active row is one range scan with no sort.
       const activePlan = queryPlan(db, ACTIVE_QUERY, userId)
-      expect(activePlan).toContain("USING INDEX")
+      expect(activePlan).toContain("import_batches_user_active_created_id_idx")
+      expect(activePlan).not.toContain("TEMP B-TREE")
       expect(activePlan.split("\n")).not.toContain("SCAN import_batches")
+
+      db.$client.exec("ANALYZE")
+      const activeAnalyzedPlan = queryPlan(db, ACTIVE_QUERY, userId)
+      expect(activeAnalyzedPlan).toContain(
+        "import_batches_user_active_created_id_idx"
+      )
+      expect(activeAnalyzedPlan).not.toContain("TEMP B-TREE")
 
       // The terminal window and the history read are pure ordered index
       // scans for one user; the `id` tie-break must not reintroduce a sort.

@@ -246,6 +246,10 @@ async function runImportJob(
         .set({
           status: "failed",
           error: (err as Error).message,
+          // A failed run never completes (contract); a batch that was already
+          // flipped to completed and then failed in the post-completion prune
+          // must not keep a completion epoch.
+          completedAt: null,
           updatedAt: new Date().toISOString(),
         })
         .where(eq(importBatches.id, batchId))
@@ -296,19 +300,42 @@ export function resetStuckBatches(): number {
  */
 export function resetFailedLabels(maxAttempts: number, userId: number): number {
   const db = getDb()
-  const result = db
-    .update(transactions)
-    .set({
-      labelStatus: "pending",
-      labelAttempts: 0,
-      updatedAt: new Date().toISOString(),
-    })
-    .where(
-      sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId}`
-    )
-    .returning({ id: transactions.id })
-    .all()
-  return result.length
+  return db.transaction((tx) => {
+    const now = new Date().toISOString()
+    const result = tx
+      .update(transactions)
+      .set({
+        labelStatus: "pending",
+        labelAttempts: 0,
+        updatedAt: now,
+      })
+      .where(
+        sql`${transactions.labelStatus} IN ('failed', 'pending') AND ${transactions.labelAttempts} >= ${maxAttempts} AND ${transactions.userId} = ${userId}`
+      )
+      .returning({ id: transactions.id, batchId: transactions.batchId })
+      .all()
+    // Retrying capped rows gives a completed batch claimable work again.
+    // Point its owning completed batches back to `labeling` (same bookkeeping
+    // as label deletion / rule apply) so the progress pill resumes and the
+    // worker completes the batch again; otherwise the terminal card would
+    // keep its stale "ohne Kategorie" count while the rows are relabeled.
+    const batchIds = new Set<string>()
+    for (const row of result) {
+      if (row.batchId !== null) batchIds.add(row.batchId)
+    }
+    if (batchIds.size > 0) {
+      tx.update(importBatches)
+        .set({ status: "labeling", updatedAt: now })
+        .where(
+          and(
+            inArray(importBatches.id, [...batchIds]),
+            eq(importBatches.status, "completed")
+          )
+        )
+        .run()
+    }
+    return result.length
+  })
 }
 
 export { hashTransaction, HASH_VERSION }

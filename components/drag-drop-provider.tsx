@@ -90,9 +90,14 @@ export function DragDropProvider({ children }: { children: React.ReactNode }) {
     }
     const onDrop = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes("Files")) return
+      // A component that already handled this drop (the /imports dropzone)
+      // calls preventDefault before the event bubbles here. Still reset the
+      // overlay state, but do not upload the same file a second time.
+      const alreadyHandled = e.defaultPrevented
       e.preventDefault()
       dragCounter.current = 0
       setIsDragging(false)
+      if (alreadyHandled) return
       const file = e.dataTransfer.files[0]
       if (file) void uploadFile(file)
     }

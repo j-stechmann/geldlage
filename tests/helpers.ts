@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { createTestDb, setTestDb, type Db } from "@/lib/db"
 import { accounts, transactions, users } from "@/lib/db/schema"
+import { findUserById } from "@/lib/auth/users"
 import { createSessionToken, SESSION_COOKIE } from "@/lib/auth/session"
 
 export const TEST_ISSUER = "https://issuer.example.com"
@@ -86,11 +87,16 @@ export async function authedRequest(
   url: string,
   userId: number,
   init: { method?: string; body?: unknown; contentType?: string } = {},
-  subject: string = TEST_SUBJECT
+  subject?: string
 ): Promise<NextRequest> {
+  // requireSession checks that uid still owns (issuer, subject). A test user
+  // seeded with a custom subject (e.g. user-2) must therefore sign a matching
+  // pair unless the test deliberately passes a mismatched subject.
+  const resolvedSubject =
+    subject ?? findUserById(userId)?.subject ?? TEST_SUBJECT
   const token = await createSessionToken({
     uid: userId,
-    sub: subject,
+    sub: resolvedSubject,
     iss: TEST_ISSUER,
     name: "Test User",
     email: "user-1@example.com",

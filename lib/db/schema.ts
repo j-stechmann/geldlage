@@ -11,9 +11,15 @@ import { sql } from "drizzle-orm"
 import { randomUUID } from "node:crypto"
 import { DEFAULT_THREAD_TITLE } from "@/lib/agent/constants"
 import { PLAN_STATUSES, type PlanStatus } from "@/lib/contracts/planning"
+import { ACTIVE_IMPORT_STATUSES } from "@/lib/contracts/imports"
 
 /** SQL literal list for the status CHECK, derived from the vocabulary. */
 export const PLAN_STATUS_SQL = PLAN_STATUSES.map((s) => `'${s}'`).join(", ")
+
+/** SQL literal list for the partial active-import index predicate. */
+export const ACTIVE_IMPORT_STATUS_SQL = ACTIVE_IMPORT_STATUSES.map(
+  (s) => `'${s}'`
+).join(", ")
 
 export const users = sqliteTable(
   "users",
@@ -81,10 +87,14 @@ export const importBatches = sqliteTable(
     index("import_batches_status_idx").on(t.status),
     // Ordered reads are user-scoped: the terminal window and the history
     // table order by updated_at/created_at and are sort-free. The active pick
-    // filters a tiny set, so the planner may use the status index and sort
-    // those few rows instead; the id column covers the newest-first tie-break.
+    // gets its own partial index: it is user-scoped and already ordered, so a
+    // stuck active batch (even the oldest row) is one range scan with no sort,
+    // and the index stays small because terminal rows are excluded.
     index("import_batches_user_created_id_idx").on(t.userId, t.createdAt, t.id),
     index("import_batches_user_updated_id_idx").on(t.userId, t.updatedAt, t.id),
+    index("import_batches_user_active_created_id_idx")
+      .on(t.userId, t.createdAt, t.id)
+      .where(sql`status IN (${sql.raw(ACTIVE_IMPORT_STATUS_SQL)})`),
   ]
 )
 

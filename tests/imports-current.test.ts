@@ -99,6 +99,32 @@ describe("GET /api/imports/current", () => {
     expect(res.status).toBe(401)
   })
 
+  it("rejects a stale session whose uid now belongs to another identity", async () => {
+    // A fresh-start wipe can recycle uid=1 while an old stateless cookie still
+    // verifies. The durable identity pair must own that uid.
+    const res = await getCurrentImport(
+      await authedRequest(
+        "http://test/api/imports/current",
+        userB,
+        {},
+        TEST_SUBJECT
+      )
+    )
+    expect(res.status).toBe(401)
+  })
+
+  it("rejects a stale session on the history read too", async () => {
+    const res = await getHistory(
+      await authedRequest(
+        "http://test/api/imports/history",
+        userB,
+        {},
+        TEST_SUBJECT
+      )
+    )
+    expect(res.status).toBe(401)
+  })
+
   it("returns the session storage namespace and empties when the user has no batches", async () => {
     const res = await getCurrentImport(
       await authedRequest("http://test/api/imports/current", userA)

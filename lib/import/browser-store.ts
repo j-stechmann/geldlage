@@ -79,19 +79,20 @@ function readStorage(key: string): string | null {
   return local ?? session
 }
 
+function writeRaw(area: "local" | "session", key: string, value: string) {
+  try {
+    const storage = area === "local" ? localStorage : sessionStorage
+    storage.setItem(key, value)
+  } catch {
+    // Best-effort: the other copy, or the in-memory store, still carries it.
+  }
+}
+
 function writeStorage(key: string, value: string) {
   // Write both: the shared copy for other tabs, the per-tab copy so a quota
   // failure on one does not lose the newest acknowledgments/dismissals.
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    // Best-effort; sessionStorage below still carries this write.
-  }
-  try {
-    sessionStorage.setItem(key, value)
-  } catch {
-    // Best-effort only; the in-memory store still dedupes within this tab.
-  }
+  writeRaw("local", key, value)
+  writeRaw("session", key, value)
 }
 
 function dismissedStorageKey(storageId: string): string {
@@ -214,15 +215,23 @@ export function writeDismissed(
   )
 }
 
-/** Undo a dismissal so the pill can be shown again. */
+/**
+ * Undo a dismissal so the pill can be shown again. The newer copy may already
+ * lack the entry while the older (or quota-frozen) copy still carries it;
+ * mirroring the newer copy to both (not only writing when it changed) clears
+ * the stale entry before a new tab can resurrect it.
+ */
 export function removeDismissed(storageId: string, id: string) {
+  // The newer copy is authoritative for reads. Write its filtered entries to
+  // *both* copies even when the id was absent there: the older/quota-frozen
+  // copy may still carry the entry, and a new tab would otherwise resurrect
+  // it. (If the newer copy had already removed another id, mirroring it also
+  // propagates that removal.)
   const entries = readDismissed(storageId)
   if (!entries) return
-  const next = entries.filter((entry) => entry.id !== id)
-  if (next.length === entries.length) return
   const store: DismissedStore = {
     version: DISMISSED_STORE_VERSION,
-    entries: next,
+    entries: entries.filter((entry) => entry.id !== id),
   }
   writeStorage(
     dismissedStorageKey(storageId),
@@ -335,22 +344,40 @@ function parseAckStore(raw: string | null): AckStore | null {
   }
 }
 
+/**
+ * Both copies are mirrors of a cumulative store, so reads merge the union
+ * (newest marker per batch) instead of discarding whichever `savedAt` is
+ * older: a quota-blocked copy may be missing a marker the other one holds.
+ */
+function readAckStores(storageId: string): AckStore[] {
+  const key = ackStorageKey(storageId)
+  return [
+    parseAckStore(readRaw("local", key)),
+    parseAckStore(readRaw("session", key)),
+  ].filter((store): store is AckStore => store !== null)
+}
+
 /** `null` means this browser has no persisted store for the identity yet. */
 export function readAckStore(storageId: string): AckStore | null {
-  return parseAckStore(readStorage(ackStorageKey(storageId)))
+  const stores = readAckStores(storageId)
+  if (stores.length === 0) return null
+  return stores.reduce((merged, store) => mergeAckStores(merged, store))
 }
 
 /**
  * Read-merge-write: another tab may have acknowledged a batch since this
  * tab's last read, and overwriting would make it replay on the next load.
+ * Merge both storage copies too, so a quota-frozen older copy cannot drop a
+ * marker that only it still has.
  */
 export function writeAckStore(storageId: string, store: AckStore) {
-  const stored = parseAckStore(readStorage(ackStorageKey(storageId)))
-  const merged = trimBatches(
-    (stored ? mergeAckStores(stored, store) : store).batches
+  const merged = readAckStores(storageId).reduce(
+    (current, stored) => mergeAckStores(current, stored),
+    store
   )
+  const trimmed = trimBatches(merged.batches)
   writeStorage(
     ackStorageKey(storageId),
-    JSON.stringify({ ...merged, savedAt: Date.now() })
+    JSON.stringify({ ...trimmed, savedAt: Date.now() })
   )
 }
