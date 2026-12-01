@@ -18,13 +18,14 @@ function AppToaster() {
   // Stable identity: the provider re-renders on every 1 Hz counter poll, and a
   // freshly allocated offset would churn Sonner's props without changing them.
   // The CSS variable is published by the pill's ResizeObserver, so a wrapped
-  // or zoomed pill lifts the toasts by its real height (184px until measured,
-  // matching the old fixed offset).
+  // or zoomed pill lifts the toasts by its real height. +32px is the pill's
+  // 16px bottom inset plus a 16px gap above it (184px is the pre-measurement
+  // fallback).
   const offset = useMemo(
     () =>
       activeBatchId
         ? {
-            bottom: "calc(var(--import-pill-height, 184px) + 16px)",
+            bottom: "calc(var(--import-pill-height, 184px) + 32px)",
             right: 16,
           }
         : undefined,
