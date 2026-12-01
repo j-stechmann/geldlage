@@ -545,6 +545,10 @@ describe("import progress discovery", () => {
         /Import-Fortschritt ausblenden/
       )
     )
+    // The hydration handoff must not erase the page control the keyboard user
+    // came from; dismissing now returns there, not to <main>.
+    fireEvent.click(document.activeElement as HTMLElement)
+    await waitFor(() => expect(document.activeElement?.id).toBe("page-control"))
   })
 
   it("does not restore focus to a hydrated loading pill after a deliberate blur", async () => {

@@ -41,9 +41,12 @@ export function ImportProgressPill() {
   const hadPillFocusRef = useRef(false)
   /** The exact control that had focus; a replacement restores only if it dies. */
   const focusedNodeRef = useRef<HTMLElement | null>(null)
+  /** The hydration effect's own focus() must not erase the pre-pill target. */
+  const restoringFocusRef = useRef(false)
   const rememberFocus = (event: FocusEvent<HTMLDivElement>) => {
     hadPillFocusRef.current = true
     focusedNodeRef.current = event.target as HTMLElement
+    if (restoringFocusRef.current) return
     const previous = event.relatedTarget as HTMLElement | null
     if (previous && !event.currentTarget.contains(previous)) {
       returnFocusRef.current = previous === document.body ? null : previous
@@ -125,7 +128,9 @@ export function ImportProgressPill() {
     hadPillFocusRef.current = false
     focusedNodeRef.current = null
     const button = node.querySelector<HTMLButtonElement>("button")
+    restoringFocusRef.current = true
     ;(button ?? node).focus({ preventScroll: true })
+    restoringFocusRef.current = false
   }, [batchId, batchStatus])
 
   // Announce discovery and stage changes, never the 1 Hz counter updates.
