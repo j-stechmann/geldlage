@@ -119,7 +119,8 @@ with expected counts recorded in its manifest.
 The import tests additionally assert that an active batch older than the 24 h
 outcome window is still restored; the restore file covers a transient refetch
 error keeping the last good local row, a corrupt dismissal store being treated
-as empty, and the file-specific accessible name of the history restore control.
+as empty, the file-specific accessible name of the history restore control, and
+the extracted browser store's newer-marker merge + bounded acknowledgment trim.
 
 ### DOM tests (jsdom)
 

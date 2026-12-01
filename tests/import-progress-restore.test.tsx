@@ -11,6 +11,11 @@ import type { ImportBatchRow } from "@/lib/contracts/imports"
 import { ImportProgressPill } from "@/components/import-progress-pill"
 import ImportsPage from "@/app/imports/page"
 import {
+  emptyAckStore,
+  mergeAckStores,
+  withAcknowledged,
+} from "@/lib/import/browser-store"
+import {
   renderWithQuery,
   stubFetch,
   stubLocalStorage,
@@ -2617,5 +2622,49 @@ describe("import progress discovery", () => {
     await waitFor(() => expect(failure).toHaveBeenCalledTimes(1))
     expect(failure.mock.calls[0]?.[1]?.description).toContain("prior failure")
     expect(failure.mock.calls[0]?.[1]?.description).toContain("prior.csv")
+  })
+})
+
+describe("import browser store", () => {
+  it("keeps the newer marker across tabs without dropping other batches", () => {
+    const older = batch({
+      id: "batch-a",
+      status: "completed",
+      updatedAt: "2026-01-01T10:00:00.000Z",
+    })
+    const newer = batch({
+      id: "batch-a",
+      status: "failed",
+      updatedAt: "2026-01-01T11:00:00.000Z",
+    })
+    const other = batch({ id: "batch-b", status: "completed" })
+
+    const base = withAcknowledged(
+      withAcknowledged(emptyAckStore(), older),
+      other
+    )
+    const merged = mergeAckStores(
+      base,
+      withAcknowledged(emptyAckStore(), newer)
+    )
+
+    expect(merged.batches[newer.id]).toBe(marker(newer))
+    expect(merged.batches[other.id]).toBe(marker(other))
+  })
+
+  it("evicts the oldest acknowledgments beyond the bounded capacity", () => {
+    let store = emptyAckStore()
+    for (let i = 0; i < 30; i++) {
+      store = withAcknowledged(
+        store,
+        batch({ id: `batch-${i}`, status: "completed" })
+      )
+    }
+
+    expect(Object.keys(store.batches)).toHaveLength(25)
+    expect(store.batches["batch-0"]).toBeUndefined()
+    expect(store.batches["batch-29"]).toBe(
+      marker(batch({ id: "batch-29", status: "completed" }))
+    )
   })
 })
