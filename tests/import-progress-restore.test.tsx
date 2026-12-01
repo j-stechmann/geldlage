@@ -172,8 +172,10 @@ describe("import progress discovery", () => {
     expect(
       screen.getByRole("region", { name: "Import-Fortschritt" })
     ).toBeInTheDocument()
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Import umsatz.csv: Kategorien werden ermittelt…"
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Import umsatz.csv: Kategorien werden ermittelt…"
+      )
     )
   })
 
