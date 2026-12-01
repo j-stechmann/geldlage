@@ -66,6 +66,12 @@
   news instead of being silently acknowledged as first-visit history; label
   retry and rule-apply re-points only mutate batches owned by the acting user,
   even when a corrupt transaction link crosses identities.
+- **toast theming**: the import toaster's layout-only `--width` style is
+  merged with Sonner's themed surface variables instead of replacing them, so
+  every toast keeps the app's popover background, border and radius.
+- **import UI review nits**: non-failed history rows no longer show a stale
+  red error line, the missing-error fallback is a full sentence, and label
+  deletion re-points are user-scoped like retry and rule apply.
 
 ## v1.25.0
 

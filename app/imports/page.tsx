@@ -444,7 +444,7 @@ function HistoryTable() {
                             )}`
                           : ""}
                       </p>
-                      {(b.status === "failed" || b.error) && (
+                      {b.status === "failed" && (
                         <p className="mt-1 text-xs break-words text-destructive">
                           {importErrorText(b.error)}
                         </p>

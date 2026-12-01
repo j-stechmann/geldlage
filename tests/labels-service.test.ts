@@ -7,6 +7,7 @@ import {
   importBatches,
   labelRules,
   transactions,
+  users,
 } from "@/lib/db/schema"
 import {
   applyLabelResults,
@@ -211,6 +212,66 @@ describe("resetTransactionsForLabelDeletion", () => {
     // batch must not enter a labeling run that would complete again.
     expect(getTx(pendingTx)!.categoryId).toBeNull()
     expect(getBatch(batchId)!.status).toBe("completed")
+  })
+
+  it("does not re-point another user's batch through a cross-user row link", () => {
+    const otherUser = db
+      .insert(users)
+      .values({
+        issuer: "https://issuer.example.com",
+        subject: "other-user",
+        name: "Other",
+        email: "other@example.com",
+      })
+      .returning()
+      .get().id
+    const otherAccount = db
+      .insert(accounts)
+      .values({
+        userId: otherUser,
+        iban: "DE02120300000000202055",
+        name: "Other",
+      })
+      .returning()
+      .get().id
+    db.insert(importBatches)
+      .values({
+        id: "foreign-batch",
+        userId: otherUser,
+        accountId: otherAccount,
+        fileName: "foreign.csv",
+        status: "completed",
+      })
+      .run()
+    const catId = db
+      .insert(categories)
+      .values({ userId, name: "Alt", nameKey: "alt", language: "de" })
+      .returning()
+      .get().id
+    // Corrupt link: another identity's row carries this user's category id.
+    const foreignTx = `tx-${crypto.randomUUID()}`
+    db.insert(transactions)
+      .values({
+        id: foreignTx,
+        userId: otherUser,
+        accountId: otherAccount,
+        batchId: "foreign-batch",
+        bookingDate: "2026-02-03",
+        status: "Gebucht",
+        type: "Ausgang",
+        amountCents: -100,
+        sourceHash: `hash-${foreignTx}`,
+        labelStatus: "labeled",
+        categoryId: catId,
+      })
+      .run()
+
+    resetTransactionsForLabelDeletion(catId, undefined, userId)
+
+    // FK safety still resets the row, but its foreign batch stays terminal.
+    expect(getTx(foreignTx)!.categoryId).toBeNull()
+    expect(getBatch("foreign-batch")!.status).toBe("completed")
+    expect(getBatch("foreign-batch")!.labelsTotal).toBe(0)
   })
 
   it("runs inside the caller's transaction when passed (atomic delete path)", () => {

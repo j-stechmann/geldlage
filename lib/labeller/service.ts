@@ -266,7 +266,8 @@ export function hasLabelableRows(batchId: string): boolean {
  */
 export function resetTransactionsForLabelDeletion(
   categoryId: number,
-  existingTx?: DbTx
+  existingTx?: DbTx,
+  userId?: number
 ): string[] {
   const db = getDb()
   const handle = existingTx ?? db
@@ -310,7 +311,10 @@ export function resetTransactionsForLabelDeletion(
         .where(
           and(
             inArray(importBatches.id, [...batchIds]),
-            eq(importBatches.status, "completed")
+            eq(importBatches.status, "completed"),
+            // Defense in depth: the reset rows are FK-driven, but only the
+            // acting user's batches may be re-pointed by this mutation.
+            userId === undefined ? undefined : eq(importBatches.userId, userId)
           )
         )
         .run()

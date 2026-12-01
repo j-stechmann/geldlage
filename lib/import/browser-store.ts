@@ -513,7 +513,11 @@ export function writeDismissed(
   // tombstone another tab cleared (a concurrent "Fortschritt anzeigen")
   // between our read and this write; `writeRemoved` re-reads the current
   // copies, so unrelated tombstones are preserved without that stale union.
-  writeRemoved(storageId, {}, cleared)
+  // With nothing to clear there is no reason to rewrite/re-trim the tombstone
+  // store at all.
+  if (Object.keys(cleared).length > 0) {
+    writeRemoved(storageId, {}, cleared)
+  }
 }
 
 /**

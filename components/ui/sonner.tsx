@@ -10,7 +10,7 @@ import {
   Loader2Icon,
 } from "lucide-react"
 
-const Toaster = ({ ...props }: ToasterProps) => {
+const Toaster = ({ style, ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
 
   return (
@@ -31,6 +31,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
+          // Callers may add layout variables (the import toaster publishes
+          // --width); merge instead of replacing the themed surface tokens.
+          ...style,
         } as React.CSSProperties
       }
       toastOptions={{

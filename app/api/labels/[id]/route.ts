@@ -142,7 +142,7 @@ export async function DELETE(
   // FK and 500. The reset sets labelAttempts to 0, invalidating any
   // in-flight claim, but the single commit removes that window entirely.
   const affectedIds = db.transaction((tx) => {
-    const ids = resetTransactionsForLabelDeletion(labelId, tx)
+    const ids = resetTransactionsForLabelDeletion(labelId, tx, session.uid)
     tx.update(plannedTransactions)
       .set({ categoryId: null })
       .where(eq(plannedTransactions.categoryId, labelId))

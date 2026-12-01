@@ -98,6 +98,11 @@ export function setTestDb(db: Db) {
   globalRef.__geldlageTestDb = db
 }
 
+/** For tests: forget an injected DB so the default path resumes. */
+export function resetTestDbForTest() {
+  globalRef.__geldlageTestDb = undefined
+}
+
 /** For tests: forget the default (file) DB singleton, e.g. after changing DATABASE_PATH. */
 export function resetDefaultDbForTest() {
   globalRef.__geldlageDbHolder = undefined

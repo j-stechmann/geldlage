@@ -195,9 +195,9 @@ describe("importErrorText", () => {
     expect(importErrorText("constructor")).toBe(
       "Der Import ist fehlgeschlagen. Bitte versuche es erneut."
     )
-    expect(importErrorText(null)).toBe("Unbekannter Fehler")
-    expect(importErrorText("")).toBe("Unbekannter Fehler")
-    expect(importErrorText("   ")).toBe("Unbekannter Fehler")
+    expect(importErrorText(null)).toBe("Unbekannter Fehler.")
+    expect(importErrorText("")).toBe("Unbekannter Fehler.")
+    expect(importErrorText("   ")).toBe("Unbekannter Fehler.")
   })
 })
 

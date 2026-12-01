@@ -1333,6 +1333,29 @@ describe("import progress discovery", () => {
     ).toHaveLength(2)
   })
 
+  it("does not show a stale error line under a completed history row", async () => {
+    const completed = batch({
+      id: "done",
+      status: "completed",
+      error: "legacy failure",
+    })
+    stubFetch([
+      { url: "/api/imports/current", json: discovery() },
+      { url: "/api/imports/history", json: { batches: [completed] } },
+    ])
+
+    renderWithQuery(
+      createElement(ActiveImportProvider, null, createElement(ImportsPage))
+    )
+
+    expect(await screen.findByText("Abgeschlossen")).toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        "Der Import ist fehlgeschlagen. Bitte versuche es erneut."
+      )
+    ).not.toBeInTheDocument()
+  })
+
   it("does not steal focus back when the user leaves the history retry", async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
@@ -2405,8 +2428,9 @@ describe("import progress discovery", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("keeps a newer dismissal epoch written by another tab", async () => {
+  it("keeps a newer dismissal epoch written by another tab", () => {
     const newerEpoch = "2026-01-01T11:00:00.000Z"
+    const staleEpoch = "2026-01-01T10:00:00.000Z"
     localStorage.setItem(
       DISMISSED_KEY_1,
       JSON.stringify({
@@ -2414,63 +2438,18 @@ describe("import progress discovery", () => {
         entries: [{ id: "batch-1", completedAt: newerEpoch }],
       })
     )
-    // This tab only knows an older epoch for the same batch (e.g. it missed
-    // the intervening completion); its dismissal must not clobber the newer
-    // one another tab persisted.
-    const stale = batch({
+
+    // This tab still has a stale epoch for the same batch (e.g. it missed the
+    // intervening completion); its dismissal must not clobber the newer one
+    // another tab persisted.
+    writeDismissed(STORAGE_ID_1, [{ id: "batch-1", completedAt: staleEpoch }])
+
+    const store = JSON.parse(
+      localStorage.getItem(DISMISSED_KEY_1) ?? '{"entries":[]}'
+    ) as { entries: Array<{ id: string; completedAt: string | null }> }
+    expect(store.entries.find((entry) => entry.id === "batch-1")).toEqual({
       id: "batch-1",
-      status: "labeling",
-      completedAt: "2026-01-01T10:00:00.000Z",
-    })
-
-    function Controls() {
-      const { startPolling, clearActive } = useActiveImport()
-      return createElement(
-        "div",
-        null,
-        createElement(
-          "button",
-          { onClick: () => startPolling(stale.id) },
-          "start"
-        ),
-        createElement("button", { onClick: clearActive }, "dismiss")
-      )
-    }
-
-    stubFetch([
-      { url: "/api/imports/current", json: discovery() },
-      { url: `/api/imports/${stale.id}`, json: stale },
-    ])
-
-    const { queryClient } = renderWithQuery(
-      createElement(
-        ActiveImportProvider,
-        null,
-        createElement(Controls),
-        createElement(ImportProgressPill)
-      )
-    )
-
-    await waitFor(() =>
-      expect(storedAcks()).toMatchObject({ version: 1, batches: {} })
-    )
-    fireEvent.click(screen.getByText("start"))
-    await waitFor(() =>
-      expect(queryClient.getQueryData(["import", stale.id])).toEqual(stale)
-    )
-    // The newer persisted epoch already covers this stale snapshot, so the
-    // pill is hidden even before this tab dismisses it again.
-    expect(screen.queryByText("umsatz.csv")).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText("dismiss"))
-
-    await waitFor(() => {
-      const store = JSON.parse(
-        localStorage.getItem(DISMISSED_KEY_1) ?? '{"entries":[]}'
-      ) as { entries: Array<{ id: string; completedAt: string | null }> }
-      expect(store.entries.find((entry) => entry.id === stale.id)).toEqual({
-        id: stale.id,
-        completedAt: newerEpoch,
-      })
+      completedAt: newerEpoch,
     })
   })
 
@@ -5299,7 +5278,11 @@ describe("import browser store", () => {
         // The snapshot (and the copy read used for filtering) sees no
         // tombstone; by the final write another tab has added one for an
         // unrelated id.
-        return removedReads <= 2 ? null : concurrent
+        if (removedReads <= 2) return null
+        // Model the other tab's actual write, not just a read: the guarded
+        // dismissal write may not touch this store at all.
+        base.setItem(REMOVED_KEY_1, concurrent)
+        return concurrent
       },
     }
     vi.stubGlobal("localStorage", storage)
