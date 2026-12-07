@@ -59,13 +59,29 @@ Key llama-server flags and why:
   as well: the client cannot reserve `max_tokens` for an unbounded trace.
 - `-fa on -ctk q8_0 -ctv q8_0` — flash attention with quantized KV cache;
   `-np 1` — single parallel slot (the app sends one batch at a time).
+- `-t 6 -tb 12` (optional, `LLM_THREADS`/`LLM_THREADS_BATCH`) — generation on
+  the 6 physical cores, prompt processing on all 12 threads. Off by default so
+  llama.cpp auto-detects; set them in `Makefile.local` on the reference box
+  (measured neutral there, so no loss either way).
+- `--spec-type draft-mtp,ngram-mod` with `--spec-draft-model <mtp-head.gguf>`,
+  `--spec-draft-ngl 0`, `--spec-draft-n-max 3` — MTP head on the **CPU** plus
+  ngram drafting. The head on the GPU would evict target layers on an 8 GB
+  card; CPU drafting measured ~3.5 → ~4.8 t/s decode with identical labels
+  (20-item app-shaped batch: 432 s → 260 s). `ngram-mod` needs no extra
+  model and helps the repetitive label JSON. Set `LLM_SPEC=` to disable.
+  Note: the first request after model load is several times slower at prompt
+  processing (~30 t/s vs ~200+ warm) on both mainline and forks — expected
+  warm-up, not a misconfiguration.
 - `--no-webui` — API only.
 
 The model is **pinned**: one exact GGUF file (`ggml-org/Qwen3.8-27B-GGUF`,
-`Qwen3.8-27B-Q4_K_M.gguf`, ~19 GB) at a pinned Hugging Face revision. The
+`Qwen3.8-27B-Q4_K_M.gguf`, ~19 GB) at a pinned Hugging Face revision, plus
+the MTP head (`mtp-Qwen3.8-27B-Q4_0.gguf`, ~1.7 GB) from the same revision
+when speculative decoding is enabled. The
 reference machine it is sized for: Ryzen 5 5600X, 32 GB RAM, RTX 3070 Ti
 (8 GB VRAM) — the 27B Q4_K_M partially offloads (~8 GB of ~18 GB), so
-generation runs CPU-bound at ~3.5–4 t/s; the reasoning budget and timeout
+generation is CPU-bound (~3.5–4 t/s without speculative decoding, ~4.8 t/s
+with it); the reasoning budget and timeout
 defaults are derived from that. No
 Ollama is involved anywhere — the app only requires an OpenAI-compatible
 endpoint. Recipes use bash (`SHELL := /bin/bash`, `-o pipefail`); the

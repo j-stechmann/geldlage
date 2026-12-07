@@ -49,6 +49,25 @@ LLM_REASONING     ?= on
 # LLM_REASONING_BUDGET, so a mismatch cannot truncate app JSON — keep both
 # sides aligned anyway so non-app traffic gets a sensible cap.
 LLM_REASONING_BUDGET ?= 1024
+# Speculative decoding. The MTP head is a separate GGUF from the same
+# repository/revision as the target; `ngram-mod` needs no model at all.
+# On the 8 GB reference card the head runs on the CPU (`--spec-draft-ngl 0`)
+# so it never evicts target layers — measured ~3.5 → ~4.8 t/s decode, with
+# unchanged labels. Set LLM_SPEC= to disable; LLM_DRAFT_N_MAX is the draft
+# horizon sweep winner (2/3/4 measured; 3 is best on the 5600X).
+DRAFT_HF_REPO     ?= ggml-org/Qwen3.8-27B-GGUF
+DRAFT_HF_FILE     ?= mtp-Qwen3.8-27B-Q4_0.gguf
+DRAFT_HF_REVISION ?= $(MODEL_HF_REVISION)
+DRAFT_SIZE        ?= 1680271936
+DRAFT_FILE        ?= .llm-draft
+LLM_SPEC          ?= draft-mtp,ngram-mod
+LLM_DRAFT_NGL     ?= 0
+LLM_DRAFT_N_MAX   ?= 3
+# 6 physical cores on the reference box; prompt processing can use all 12.
+# Left empty by default so llama.cpp auto-detects on other machines — set
+# these in Makefile.local on the reference box (measured neutral there).
+LLM_THREADS       ?=
+LLM_THREADS_BATCH ?=
 
 # ── Dev OIDC provider (Authentik in containers) ─────────────────────────────
 # Throwaway Authentik stack (compose.dev.yaml) for the mandatory OIDC login
@@ -71,6 +90,9 @@ OIDC_COMPOSE_CMD  ?= $(OIDC_CTL) compose
 MODEL_REV = $(if $(MODEL_HF_REVISION),$(MODEL_HF_REVISION),main)
 MODEL_URL = https://huggingface.co/$(MODEL_HF_REPO)/resolve/$(MODEL_REV)/$(MODEL_HF_FILE)
 MODEL_PATH = $(MODEL_DIR)/$(MODEL_HF_FILE)
+DRAFT_REV = $(if $(DRAFT_HF_REVISION),$(DRAFT_HF_REVISION),main)
+DRAFT_URL = https://huggingface.co/$(DRAFT_HF_REPO)/resolve/$(DRAFT_REV)/$(DRAFT_HF_FILE)
+DRAFT_PATH = $(MODEL_DIR)/$(DRAFT_HF_FILE)
 
 # Local overrides (LLAMA_SERVER, LLAMA_ENV, MODEL_FILE, …)
 -include Makefile.local
@@ -95,7 +117,7 @@ LLAMA_SERVER ?= $(shell command -v llama-server 2>/dev/null)
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-.PHONY: help dev app model llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check format build start
+.PHONY: help dev app model model-draft llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check format build start
 
 help:
 	@echo "Geldlage — make targets:"
@@ -107,7 +129,9 @@ help:
 	@echo "  make oidc-status health check for the dev OIDC provider"
 	@echo "  make oidc-logs  tail the dev OIDC provider logs"
 	@echo "  make model      download the pinned model ($(MODEL_HF_FILE), ~$$(($(MODEL_SIZE) / 1000000000)) GB) — run once"
+	@echo "  make model-draft download the MTP draft head ($(DRAFT_HF_FILE), ~$$(($(DRAFT_SIZE) / 1000000)) MB) — needed for speculative decoding"
 	@echo "  make llm        start llama-server in the background (log: /tmp/llama-server.log)"
+	@echo "                  speculative decoding: $(LLM_SPEC) (MTP head on CPU; LLM_SPEC= to disable)"
 	@echo "                  reasoning: on by default — disable with make llm LLM_REASONING=off (true/false also accepted)"
 	@echo "  make stop       interactive teardown: llama-server + dev OIDC provider"
 	@echo "  make llm-stop   llama-server-only teardown (no OIDC)"
@@ -120,6 +144,8 @@ help:
 	@echo ""
 	@echo "Model source: $(MODEL_URL)"
 	@echo "Model file:   $(MODEL_PATH)"
+	@echo "Draft source: $(DRAFT_URL)"
+	@echo "Draft file:   $(DRAFT_PATH)"
 	@echo "Server binary: $(LLAMA_SERVER)"
 	@echo "Custom model: make llm MODEL=/path/to/model.gguf"
 
@@ -251,6 +277,25 @@ llm:
 		echo "Install llama.cpp (CUDA build for GPU) or set LLAMA_SERVER=/path/to/llama-server"; \
 		exit 1; \
 	fi; \
+	draft=""; \
+	if [ -f "$(DRAFT_FILE)" ] && [ -f "$$(cat $(DRAFT_FILE) 2>/dev/null)" ]; then \
+		draft="$$(cat $(DRAFT_FILE))"; \
+	fi; \
+	spec_args=""; \
+	if [ -n "$(LLM_SPEC)" ] && $(LLAMA_ENV) $(LLAMA_SERVER) --help 2>&1 | grep -q -- '--spec-type'; then \
+		case ",$(LLM_SPEC)," in \
+			*,draft-*) \
+				if [ -n "$$draft" ] && [ -f "$$draft" ]; then \
+					spec_args="--spec-type $(LLM_SPEC) --spec-draft-model $$draft --spec-draft-ngl $(LLM_DRAFT_NGL) --spec-draft-n-max $(LLM_DRAFT_N_MAX)"; \
+				else \
+					echo "note: LLM_SPEC=$(LLM_SPEC) but no draft head configured — run 'make model-draft'; starting without speculative decoding"; \
+				fi ;; \
+			*) spec_args="--spec-type $(LLM_SPEC)" ;; \
+		esac; \
+	fi; \
+	thread_args=""; \
+	if [ -n "$(LLM_THREADS)" ]; then thread_args="-t $(LLM_THREADS)"; fi; \
+	if [ -n "$(LLM_THREADS_BATCH)" ]; then thread_args="$$thread_args -tb $(LLM_THREADS_BATCH)"; fi; \
 	if $(LLAMA_ENV) $(LLAMA_SERVER) --list-devices 2>/dev/null | grep -qE "CUDA0|Vulkan0|ROCm|SYCL0"; then \
 		gpu_args="-ngl auto --fit on"; \
 		echo "GPU detected — starting with GPU offload"; \
@@ -280,7 +325,7 @@ llm:
 	if [ "$(LLM_REASONING_FLAG)" = "on" ]; then \
 		reasoning_args="$$reasoning_args --reasoning-budget $(LLM_REASONING_BUDGET)"; \
 	fi; \
-	$(LLAMA_ENV) nohup $(LLAMA_SERVER) -m "$$model" -c $(LLM_CTX) -np 1 -fa on -ctk q8_0 -ctv q8_0 $$gpu_args $$reasoning_args --host $(LLM_HOST) --port $(LLM_PORT) --no-webui > /tmp/llama-server.log 2>&1 & \
+	$(LLAMA_ENV) nohup $(LLAMA_SERVER) -m "$$model" -c $(LLM_CTX) -np 1 $$thread_args -fa on -ctk q8_0 -ctv q8_0 $$gpu_args $$spec_args $$reasoning_args --host $(LLM_HOST) --port $(LLM_PORT) --no-webui > /tmp/llama-server.log 2>&1 & \
 	pid=$$!; \
 	echo "pid $$pid — log: /tmp/llama-server.log"; \
 	echo $$pid > /tmp/llama-server.pid; \
@@ -315,6 +360,33 @@ model:
 	mv "$(MODEL_PATH).part" "$(MODEL_PATH)"; \
 	readlink -f "$(MODEL_PATH)" > $(MODEL_FILE); \
 	echo "Model ready: $$(cat $(MODEL_FILE)) (recorded in $(MODEL_FILE))"
+	@if [ -z "$(MODEL)" ] && echo "$(LLM_SPEC)" | grep -q 'draft-'; then \
+		$(MAKE) --no-print-directory model-draft; \
+	fi
+
+# Download the MTP draft head (same pinned repo/revision as the target).
+model-draft:
+	@if [ -f "$(DRAFT_FILE)" ] && [ -f "$$(cat $(DRAFT_FILE))" ]; then \
+		echo "MTP head already configured: $$(cat $(DRAFT_FILE))"; \
+		exit 0; \
+	fi; \
+	mkdir -p $(MODEL_DIR); \
+	url="$(DRAFT_URL)"; \
+	if [ -n "$${HF_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $$HF_TOKEN"); \
+	else auth=(); fi; \
+	echo "Downloading $(DRAFT_HF_REPO)/$(DRAFT_HF_FILE) (~$$(($(DRAFT_SIZE) / 1000000)) MB)…"; \
+	echo "  $$url"; \
+	curl -L -C - --fail --progress-bar $${auth[@]+"$${auth[@]}"} -o "$(DRAFT_PATH).part" "$$url" || { \
+		echo "download failed (resumable — re-run 'make model-draft' to continue)"; exit 1; }; \
+	if [ "$$(stat -c %s "$(DRAFT_PATH).part")" -lt 100000000 ]; then \
+		echo "downloaded file suspiciously small — aborting"; exit 1; \
+	fi; \
+	if [ "$$(head -c 4 "$(DRAFT_PATH).part")" != "GGUF" ]; then \
+		echo "downloaded file is not a GGUF — aborting"; exit 1; \
+	fi; \
+	mv "$(DRAFT_PATH).part" "$(DRAFT_PATH)"; \
+	readlink -f "$(DRAFT_PATH)" > $(DRAFT_FILE); \
+	echo "MTP head ready: $$(cat $(DRAFT_FILE)) (recorded in $(DRAFT_FILE))"
 
 llm-wait:
 	@echo -n "waiting for llama-server"; \
