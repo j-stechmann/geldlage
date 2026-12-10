@@ -106,12 +106,22 @@ function extractFrame(rawFrame: string): SseFrame | null {
 /**
  * Reads an SSE body into parsed `data:` frame strings. Used by the label
  * path's readContent (batch shape: collect everything, then fold).
+ * `onFirstFrame` fires once, before the first frame is collected — the label
+ * path arms its completion deadline there so queue time never counts.
  */
-export async function collectSse(res: Response): Promise<string[]> {
+export async function collectSse(
+  res: Response,
+  onFirstFrame?: () => void
+): Promise<string[]> {
   const body = res.body
   if (!body) return []
   const frames: string[] = []
+  let first = true
   for await (const frame of sseGenerator(body)) {
+    if (first) {
+      first = false
+      onFirstFrame?.()
+    }
     frames.push(frame.data)
   }
   return frames
@@ -137,9 +147,9 @@ export async function safeBody(res: Response): Promise<string> {
  * isTimeoutError answers for the whole module so all consumers classify
  * identically: the name check covers polyfills that throw a plain Error
  * rather than a DOMException. No timeout is raised inside this module —
- * both chat consumers enforce deadlines via AbortSignal.timeout upstream
- * (SseTimeoutError exists for a future stall guard, keeping the module's
- * error taxonomy stable).
+ * both chat consumers enforce a completion deadline via lib/llm/deadline.ts
+ * upstream (SseTimeoutError exists for a future stall guard, keeping the
+ * module's error taxonomy stable).
  */
 export function isTimeoutError(err: unknown): boolean {
   return (

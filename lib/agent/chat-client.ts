@@ -1,6 +1,7 @@
 import { getConfig } from "@/lib/config"
+import { createLlmDeadline } from "@/lib/llm/deadline"
 import { LlmHttpError } from "@/lib/llm/client"
-import { safeBody, sseGenerator } from "@/lib/llm/sse"
+import { isTimeoutError, safeBody, sseGenerator } from "@/lib/llm/sse"
 import {
   ToolCallAccumulator,
   foldToolCalls,
@@ -73,13 +74,15 @@ export async function* streamAgentChat(
   options?: StreamAgentChatOptions
 ): AsyncGenerator<ChatStreamEvent> {
   const cfg = getConfig()
-  // Caller cancellation + per-request deadline combined: either abort tears
-  // down the whole request/response. AbortSignal.any keeps the caller's
-  // signal live across round boundaries (the loop passes the route's
-  // request signal through).
+  // Caller cancellation + completion deadline combined: either abort tears
+  // down the whole request/response. The deadline arms on the first response
+  // frame (below), so queue/connect time does not consume the generation
+  // budget. AbortSignal.any keeps the caller's signal live across round
+  // boundaries (the loop passes the route's request signal through).
+  const deadline = createLlmDeadline(cfg.LLM_TIMEOUT_MS)
   const signal = options?.signal
-    ? AbortSignal.any([options.signal, AbortSignal.timeout(cfg.LLM_TIMEOUT_MS)])
-    : AbortSignal.timeout(cfg.LLM_TIMEOUT_MS)
+    ? AbortSignal.any([options.signal, deadline.signal])
+    : deadline.signal
 
   const root = cfg.LLM_BASE_URL.replace(/\/+$/, "")
   // Request body: reasoning budget reserves thinking tokens inside
@@ -102,57 +105,67 @@ export async function* streamAgentChat(
     body.tool_choice = "auto"
   }
 
-  const res = await fetch(`${root}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  })
-  if (!res.ok) {
-    throw new LlmHttpError(res.status, await safeBody(res))
-  }
-
-  const contentType = res.headers.get("content-type") ?? ""
-  if (!contentType.includes("text/event-stream") || !res.body) {
-    // Fallback: a backend that ignored `stream: true` answered one JSON
-    // message. Fold it into the same event vocabulary so the loop stays
-    // shape-agnostic (mirrors readContent's fallback in lib/llm/client.ts).
-    yield* nonStreamingEvents(res)
-    return
-  }
-
-  const calls = new ToolCallAccumulator()
-
-  for await (const frame of sseGenerator(res.body)) {
-    let parsed: WireChunk
-    try {
-      parsed = JSON.parse(frame.data) as WireChunk
-    } catch {
-      // A malformed frame never carries usable intent — skipping whole is
-      // safer than aborting a stream that otherwise parses (label path
-      // JSON.parse is equally strict, but it can abort; here one frame is
-      // one delta, so skipping loses at most one fragment).
-      continue
+  try {
+    const res = await fetch(`${root}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!res.ok) {
+      throw new LlmHttpError(res.status, await safeBody(res))
     }
-    const delta = parsed.choices?.[0]?.delta
-    if (!delta) continue
-    if (
-      typeof delta.reasoning_content === "string" &&
-      delta.reasoning_content
-    ) {
-      yield { type: "reasoning", text: delta.reasoning_content }
-    }
-    if (typeof delta.content === "string" && delta.content) {
-      yield { type: "content", text: delta.content }
-    }
-    if (Array.isArray(delta.tool_calls)) {
-      calls.addFragments(delta.tool_calls)
-    }
-  }
 
-  const complete = calls.complete()
-  if (complete.length > 0) {
-    yield { type: "tool_calls", calls: complete }
+    const contentType = res.headers.get("content-type") ?? ""
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      // Fallback: a backend that ignored `stream: true` answered one JSON
+      // message. Fold it into the same event vocabulary so the loop stays
+      // shape-agnostic (mirrors readContent's fallback in lib/llm/client.ts).
+      // No framed stream to wait for: the body read itself is the activity
+      // that arms the completion clock.
+      deadline.arm()
+      yield* nonStreamingEvents(res)
+      return
+    }
+
+    const calls = new ToolCallAccumulator()
+
+    for await (const frame of sseGenerator(res.body)) {
+      // The first frame means llama-server started producing the answer —
+      // arm the completion clock here (idempotent) instead of at send time.
+      deadline.arm()
+      let parsed: WireChunk
+      try {
+        parsed = JSON.parse(frame.data) as WireChunk
+      } catch {
+        // A malformed frame never carries usable intent — skipping whole is
+        // safer than aborting a stream that otherwise parses (label path
+        // JSON.parse is equally strict, but it can abort; here one frame is
+        // one delta, so skipping loses at most one fragment).
+        continue
+      }
+      const delta = parsed.choices?.[0]?.delta
+      if (!delta) continue
+      if (
+        typeof delta.reasoning_content === "string" &&
+        delta.reasoning_content
+      ) {
+        yield { type: "reasoning", text: delta.reasoning_content }
+      }
+      if (typeof delta.content === "string" && delta.content) {
+        yield { type: "content", text: delta.content }
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        calls.addFragments(delta.tool_calls)
+      }
+    }
+
+    const complete = calls.complete()
+    if (complete.length > 0) {
+      yield { type: "tool_calls", calls: complete }
+    }
+  } finally {
+    deadline.clear()
   }
 }
 
@@ -160,7 +173,13 @@ export async function* streamAgentChat(
 async function* nonStreamingEvents(
   res: Response
 ): AsyncGenerator<ChatStreamEvent> {
-  const payload = (await res.json().catch(() => null)) as {
+  // A body read aborted by the armed deadline must surface as a timeout, not
+  // as an empty answer the loop would retry (mirrors readContent in
+  // lib/llm/client.ts).
+  const payload = (await res.json().catch((err) => {
+    if (isTimeoutError(err)) throw err
+    return null
+  })) as {
     choices?: Array<{ message?: NonStreamingMessage }>
   } | null
   const message = payload?.choices?.[0]?.message
