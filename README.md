@@ -83,13 +83,22 @@ override keeps the pinned `ggml-org` revision (a different repo's history
 usually doesn't contain it — pass `MODEL_HF_REVISION=` when switching repos).
 
 Gated repos need a token: `HF_TOKEN=hf_xxx make model`. Any local GGUF works
-too: `make llm MODEL=/path/to/model.gguf`.
+too: `make llm MODEL=/path/to/model.gguf`. A `MODEL=` path that isn't the
+pinned download runs without MTP drafting by default — the pinned head only
+matches the pinned model — so point `LLM_DRAFT_MODEL=/path/to/head.gguf` at a
+head trained for your model, or use `LLM_SPEC=ngram-mod` for model-free
+drafting.
 
 **Speculative decoding:** `make model-draft` downloads the MTP head
 (`mtp-Qwen3.8-27B-Q4_0.gguf`, ~1.7 GB) from the same pinned repo/revision
-and records it in `.llm-draft`; `make model` also fetches it when
-`LLM_SPEC` contains `draft-`. `make llm` then enables
-`--spec-type draft-mtp,ngram-mod`. The head runs on the **CPU**
+and records it in `.llm-draft`; `make model` also fetches it for the pinned
+target when `LLM_SPEC` contains `draft-`. `make llm` then enables
+`--spec-type draft-mtp,ngram-mod` whenever the target is the model
+`make model` downloaded (a `MODEL=` path to a different model gets no
+implicit head). Existing
+installs: interactive `make dev`/`make llm` offers the head download;
+non-interactive runs keep working without drafting until you run
+`make model-draft` once. The head runs on the **CPU**
 (`--spec-draft-ngl 0`): on the 8 GB reference card it would otherwise evict
 target layers, and CPU drafting still measured **~3.5 → ~4.8 t/s** decode
 with identical labels on the 20-item app-shaped batch (`ngram-mod` needs no
