@@ -39,7 +39,10 @@ export function sseFrame(event: string, data: unknown): Uint8Array {
  * dropping a turn that legitimately streams nothing for minutes: the
  * llama-server slot is single (-np 1) and label batches queue ahead of
  * chat turns, so the silent gap between the `user` frame and the first
- * `delta`/`reasoning` frame can run up to LLM_TIMEOUT_MS.
+ * `delta`/`reasoning` frame can span undici's 300 s `headersTimeout` for
+ * the queue wait plus its 300 s `bodyTimeout` for prompt eval (and, once
+ * the deadline is armed on that first frame, up to LLM_TIMEOUT_MS while
+ * generation is active).
  */
 export const SSE_KEEPALIVE_INTERVAL_MS = 15_000
 

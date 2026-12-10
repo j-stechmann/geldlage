@@ -19,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.LLM_MAX_RETRIES
+  delete process.env.LLM_TIMEOUT_MS
   resetConfigCache()
 })
 
@@ -634,6 +635,127 @@ describe("LlmClient.labelBatch", () => {
       new LlmClient("http://test").labelBatch([tx()])
     ).rejects.toBeInstanceOf(LlmTimeoutError)
     expect(calls).toBe(1)
+  })
+
+  it("does not charge queue/connect time against the completion deadline", async () => {
+    vi.useFakeTimers()
+    process.env.LLM_TIMEOUT_MS = "1000"
+    resetConfigCache()
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              // Simulates waiting behind llama-server's single slot: no
+              // response headers until well past the 1 s budget.
+              setTimeout(() => {
+                resolve(
+                  sseResponse(['{"results":[{"index":0,"label":"Miete"}]}'])
+                )
+              }, 5000)
+            })
+        )
+      )
+
+      const pending = new LlmClient("http://test").labelBatch([tx({ id: "a" })])
+      await vi.advanceTimersByTimeAsync(5000)
+      await expect(pending).resolves.toEqual([{ id: "a", label: "Miete" }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("starts the deadline on the first frame, not at response headers", async () => {
+    vi.useFakeTimers()
+    process.env.LLM_TIMEOUT_MS = "1000"
+    resetConfigCache()
+    try {
+      const encoder = new TextEncoder()
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                // Headers resolve immediately; the first frame (generation
+                // start) only lands well past the budget.
+                setTimeout(() => {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({
+                        choices: [
+                          {
+                            delta: {
+                              content:
+                                '{"results":[{"index":0,"label":"Miete"}]}',
+                            },
+                          },
+                        ],
+                      })}\n\n`
+                    )
+                  )
+                  controller.close()
+                }, 5000)
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } }
+          )
+        })
+      )
+
+      const pending = new LlmClient("http://test").labelBatch([tx({ id: "a" })])
+      await vi.advanceTimersByTimeAsync(5000)
+      await expect(pending).resolves.toEqual([{ id: "a", label: "Miete" }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("times out a stream that stalls after its first frame", async () => {
+    vi.useFakeTimers()
+    process.env.LLM_TIMEOUT_MS = "1000"
+    resetConfigCache()
+    try {
+      const encoder = new TextEncoder()
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+          const signal = init?.signal as AbortSignal
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                // role frame arrives immediately and arms the deadline
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify({
+                      choices: [{ delta: { role: "assistant" } }],
+                    })}\n\n`
+                  )
+                )
+                // real fetch/undici aborts the body with the signal reason;
+                // wire the same behavior into the mock
+                signal.addEventListener(
+                  "abort",
+                  () => controller.error(signal.reason),
+                  { once: true }
+                )
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } }
+          )
+        })
+      )
+
+      const pending = new LlmClient("http://test").labelBatch([tx()])
+      const failure = expect(pending).rejects.toBeInstanceOf(LlmTimeoutError)
+      // let the first frame through so the deadline is armed before advancing
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      await failure
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("retries network errors then throws unreachable", async () => {

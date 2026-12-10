@@ -1,4 +1,5 @@
 import { getConfig } from "@/lib/config"
+import { createLlmDeadline, type LlmDeadline } from "@/lib/llm/deadline"
 import { collectSse, isTimeoutError, safeBody } from "@/lib/llm/sse"
 import {
   neutralizeMarkers,
@@ -56,13 +57,16 @@ interface ChatBody {
   /** llama.cpp extension: pins the server's per-request thinking cap. */
   reasoning_budget_tokens?: number
   /**
-   * Streaming keeps undici's fixed 300 s headersTimeout from firing while
-   * the server computes the batch: with `stream: true` llama-server flushes
-   * SSE headers immediately and emits a delta per token, so both of
-   * undici's timers (headersTimeout / bodyTimeout) reset chunk by chunk.
-   * LLM_TIMEOUT_MS via AbortSignal.timeout is the deadline while deltas
-   * keep arriving — a stream that stalls for >300 s instead fails
-   * bodyTimeout (UND_ERR_BODY_TIMEOUT), which retries as transient.
+   * Streaming keeps undici's fixed 300 s timers from killing a slow batch:
+   * with `stream: true` llama-server sends nothing while the request waits
+   * for a slot, then flushes the SSE headers at slot assignment and emits a
+   * delta per token — headersTimeout bounds the queue wait, bodyTimeout
+   * resets chunk by chunk during prompt eval/generation. The completion
+   * deadline (lib/llm/deadline.ts) is armed on the first SSE data frame
+   * (first generated token), so queue/connect/prompt-eval time does not
+   * consume LLM_TIMEOUT_MS; once armed it is a total budget, not an idle
+   * timeout — a stream that stalls for >300 s instead fails bodyTimeout
+   * (UND_ERR_BODY_TIMEOUT), which retries as transient.
    */
   stream: true
 }
@@ -170,73 +174,83 @@ export class LlmClient {
     let retriesLeft = cfg.LLM_MAX_RETRIES
     let attempt = 0
     for (;;) {
-      let res: Response
+      // One completion deadline per attempt, armed when the response starts
+      // (first SSE frame / first body read). Queueing behind llama-server's
+      // single slot and connection setup therefore do not consume the budget;
+      // before the first frame the request stays bounded by undici's fixed
+      // 300 s header/body timers. The timer is cleared on every exit path.
+      const deadline = createLlmDeadline(cfg.LLM_TIMEOUT_MS)
       try {
-        res = await this.chat(body)
-      } catch (err) {
-        // AbortSignal.timeout() rejects fetch with a DOMException named
-        // "TimeoutError" — timeouts are NOT retried (no fallback labels:
-        // the caller marks the claimed rows failed)
-        if (isTimeoutError(err)) {
-          throw new LlmTimeoutError(this.cfg.LLM_TIMEOUT_MS)
-        }
-        if (err instanceof LlmTimeoutError) throw err
-        // network error behaves like backend down (transient)
-        if (retriesLeft > 0) {
-          retriesLeft--
-          attempt++
-          await sleep(backoffMs(attempt))
-          continue
-        }
-        throw new LlmUnreachableError((err as Error).message)
-      }
-
-      if (res.ok) {
-        // Malformed payloads (missing content, unparseable JSON, missing
-        // results array) are transient like 5xx: retry with backoff instead
-        // of failing the batch on the first bad response. At the retry cap
-        // the error propagates and the caller marks the rows failed (no
-        // fallback labels). A timeout while reading the body is NOT retried
-        // (same DOMException TimeoutError as the fetch itself — see
-        // isTimeoutError).
+        let res: Response
         try {
-          // `return await` is required: a bare `return promise` would let a
-          // rejection escape the try block and skip the retry below
-          return await this.parseChatResponse(res, items)
+          res = await this.chat(body, deadline.signal)
         } catch (err) {
+          // The deadline aborts with a DOMException named "TimeoutError" —
+          // timeouts are NOT retried (no fallback labels: the caller marks
+          // the claimed rows failed)
           if (isTimeoutError(err)) {
             throw new LlmTimeoutError(this.cfg.LLM_TIMEOUT_MS)
           }
+          if (err instanceof LlmTimeoutError) throw err
+          // network error behaves like backend down (transient)
           if (retriesLeft > 0) {
             retriesLeft--
             attempt++
             await sleep(backoffMs(attempt))
             continue
           }
-          throw err
+          throw new LlmUnreachableError((err as Error).message)
         }
-      }
 
-      if (res.status === 429 || res.status >= 500) {
-        if (retriesLeft > 0) {
-          retriesLeft--
-          attempt++
-          await sleep(backoffMs(attempt))
-          continue
+        if (res.ok) {
+          // Malformed payloads (missing content, unparseable JSON, missing
+          // results array) are transient like 5xx: retry with backoff instead
+          // of failing the batch on the first bad response. At the retry cap
+          // the error propagates and the caller marks the rows failed (no
+          // fallback labels). A timeout while reading the body is NOT retried
+          // (same DOMException TimeoutError as the fetch itself — see
+          // isTimeoutError).
+          try {
+            // `return await` is required: a bare `return promise` would let a
+            // rejection escape the try block and skip the retry below
+            return await this.parseChatResponse(res, items, deadline)
+          } catch (err) {
+            if (isTimeoutError(err)) {
+              throw new LlmTimeoutError(this.cfg.LLM_TIMEOUT_MS)
+            }
+            if (retriesLeft > 0) {
+              retriesLeft--
+              attempt++
+              await sleep(backoffMs(attempt))
+              continue
+            }
+            throw err
+          }
         }
+
+        if (res.status === 429 || res.status >= 500) {
+          if (retriesLeft > 0) {
+            retriesLeft--
+            attempt++
+            await sleep(backoffMs(attempt))
+            continue
+          }
+          throw new LlmHttpError(res.status, await safeBody(res))
+        }
+
         throw new LlmHttpError(res.status, await safeBody(res))
+      } finally {
+        deadline.clear()
       }
-
-      throw new LlmHttpError(res.status, await safeBody(res))
     }
   }
 
-  private async chat(body: ChatBody): Promise<Response> {
+  private async chat(body: ChatBody, signal: AbortSignal): Promise<Response> {
     return fetch(`${this.root}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(this.cfg.LLM_TIMEOUT_MS),
+      signal,
     })
   }
 
@@ -251,14 +265,15 @@ export class LlmClient {
    */
   private async parseChatResponse(
     res: Response,
-    items: PromptTransaction[]
+    items: PromptTransaction[],
+    deadline: LlmDeadline
   ): Promise<LabelResult[]> {
-    // A body read aborted by AbortSignal.timeout rejects with the same
+    // A body read aborted by the armed deadline rejects with the same
     // TimeoutError DOMException as fetch itself — rethrown so labelBatch
     // classifies it as a timeout instead of a malformed "transient" body.
     // (A stream that stalls >300 s instead rejects via undici's
     // bodyTimeout, which stays transient — see the `stream: true` note.)
-    const content = await readContent(res)
+    const content = await readContent(res, deadline)
     if (typeof content !== "string") {
       throw new LlmHttpError(res.status, "response missing message content")
     }
@@ -314,12 +329,20 @@ function backoffMs(attempt: number): number {
  * `choices[0].delta.content` fragments across SSE frames. Anything else
  * (a proxy or backend that ignored `stream`, or a plain JSON error-shaped
  * body with status 200): falls back to the non-streaming message shape.
+ * The completion deadline is armed on the first response activity: the
+ * first SSE frame, or the first read of a non-streaming body. Queueing and
+ * connection setup before that point are not charged against it.
  * Reading errors surface unchanged — a TimeoutError DOMException from the
  * aborted body keeps its classification (see labelBatch).
  */
-async function readContent(res: Response): Promise<string | null> {
+async function readContent(
+  res: Response,
+  deadline: LlmDeadline
+): Promise<string | null> {
   const contentType = res.headers.get("content-type") ?? ""
   if (!contentType.includes("text/event-stream")) {
+    // No framed stream to wait for: the body read itself is the activity.
+    deadline.arm()
     const payload = (await res.json().catch((err) => {
       if (isTimeoutError(err)) throw err
       return null
@@ -329,7 +352,7 @@ async function readContent(res: Response): Promise<string | null> {
     return payload?.choices?.[0]?.message?.content ?? null
   }
 
-  const sse = await collectSse(res)
+  const sse = await collectSse(res, deadline.arm)
   let content: string | null = null
   for (const frame of sse) {
     const payload = JSON.parse(frame) as {
