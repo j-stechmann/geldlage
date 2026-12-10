@@ -13,6 +13,7 @@ compose.dev.env
 .env*
 # env files (can opt-in for committing if needed)
 .llm-model
+.llm-draft
 Makefile.local
 # misc
 models/
