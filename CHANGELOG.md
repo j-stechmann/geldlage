@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.27.1
+
+### Fixed
+
+- **LLM timeout now starts when generation starts**: `LLM_TIMEOUT_MS` used to
+  run from `fetch()`, so time spent queued behind llama-server's single slot
+  (and connection setup) ate into the completion budget. Both chat consumers
+  (label batches and the agent chat) now share `createLlmDeadline`
+  ([lib/llm/deadline.ts](lib/llm/deadline.ts)), which arms the total
+  completion budget on the first response frame — the first generated token,
+  after queueing and prompt eval — and is cleared on every exit path. Waiting
+  before that frame stays bounded by undici's fixed 300 s header/body timers;
+  once armed, the deadline remains a total budget rather than an idle timeout.
+  Caller cancellation in the agent path stays distinct from a timeout, and a
+  non-streaming fallback body timeout now surfaces instead of becoming an
+  empty answer.
+
 ## v1.27.0
 
 ### Added
