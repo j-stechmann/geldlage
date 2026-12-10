@@ -42,6 +42,9 @@ jobs:
       - name: Format check
         run: bun run format:check
 
+      - name: Check Makefile
+        run: make check-makefile
+
       - name: Typecheck
         run: bun run typecheck
 

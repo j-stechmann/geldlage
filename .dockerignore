@@ -15,6 +15,7 @@ compose.dev.env
 compose.dev.env.example
 models
 .llm-model
+.llm-draft
 Makefile.local
 
 # not needed by the build

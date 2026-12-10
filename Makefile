@@ -15,8 +15,15 @@
 # Alternative quant, e.g. unsloth's slightly smaller imatrix build:
 #   make model MODEL_HF_REPO=unsloth/Qwen3.8-27B-GGUF MODEL_HF_FILE=Qwen3.8-27B-UD-Q4_K_M.gguf MODEL_HF_REVISION=
 #   (MODEL_HF_REVISION= pins nothing / tracks the repo default branch)
-MODEL_HF_REPO     ?= ggml-org/Qwen3.8-27B-GGUF
-MODEL_HF_FILE     ?= Qwen3.8-27B-Q4_K_M.gguf
+#
+# The exact target the pinned MTP head was trained for; `make model` only
+# auto-downloads the head for this pair. The head is model-specific: `make llm`
+# attaches it only when the target is the file `make model` downloaded — set
+# LLM_DRAFT_MODEL=/path/to/matching-head.gguf for a different model.
+PINNED_MODEL_HF_REPO := ggml-org/Qwen3.8-27B-GGUF
+PINNED_MODEL_HF_FILE := Qwen3.8-27B-Q4_K_M.gguf
+MODEL_HF_REPO     ?= $(PINNED_MODEL_HF_REPO)
+MODEL_HF_FILE     ?= $(PINNED_MODEL_HF_FILE)
 MODEL_HF_REVISION ?= 0669b98607d47046c7c2b3f801011d54a08cfccf
 MODEL_DIR         ?= models
 MODEL_SIZE        ?= 18973870432
@@ -49,6 +56,41 @@ LLM_REASONING     ?= on
 # LLM_REASONING_BUDGET, so a mismatch cannot truncate app JSON — keep both
 # sides aligned anyway so non-app traffic gets a sensible cap.
 LLM_REASONING_BUDGET ?= 1024
+# Speculative decoding. The MTP head is a separate GGUF from the same
+# repository/revision as the target; `ngram-mod` needs no model at all.
+# On the 8 GB reference card the head runs on the CPU (`--spec-draft-ngl 0`)
+# so it never evicts target layers — measured ~3.5 → ~4.8 t/s decode, with
+# unchanged labels. Set LLM_SPEC= to disable; LLM_DRAFT_N_MAX is the draft
+# horizon sweep winner (2/3/4 measured; 3 is best on the 5600X).
+#
+# The MTP head matches the pinned target only. `make llm` attaches it only
+# when the target is the file `make model` downloaded; a `MODEL=` path to a
+# different model gets none (set LLM_DRAFT_MODEL for a matching head). A
+# different repo/quant via MODEL_HF_* still reuses `.llm-draft` (with a note
+# when it is the default pinned head), so override DRAFT_HF_REPO/DRAFT_HF_FILE
+# when the head differs. `LLM_SPEC=ngram-mod` drafts without any model.
+PINNED_DRAFT_HF_REPO := $(PINNED_MODEL_HF_REPO)
+PINNED_DRAFT_HF_FILE := mtp-Qwen3.8-27B-Q4_0.gguf
+DRAFT_HF_REPO     ?= $(PINNED_DRAFT_HF_REPO)
+DRAFT_HF_FILE     ?= $(PINNED_DRAFT_HF_FILE)
+# Track the target's pinned revision only for the pinned repo — another repo's
+# history rarely contains that sha, so default to its default branch there
+# (pin explicitly with DRAFT_HF_REVISION=<sha>).
+DRAFT_HF_REVISION ?= $(if $(filter $(PINNED_DRAFT_HF_REPO),$(DRAFT_HF_REPO)),$(MODEL_HF_REVISION),)
+DRAFT_SIZE        ?= 1680271936
+DRAFT_FILE        ?= .llm-draft
+LLM_SPEC          ?= draft-mtp,ngram-mod
+LLM_DRAFT_MODEL   ?=
+LLM_DRAFT_NGL     ?= 0
+LLM_DRAFT_N_MAX   ?= 3
+# 6 physical cores on the reference box; prompt processing can use all 12.
+# Left empty by default so llama.cpp auto-detects on other machines — set
+# them in Makefile.local with a plain `=` (e.g. `LLM_THREADS = 6`) on the
+# reference box (measured neutral there). `?=` there would be a no-op: these
+# defaults already define the variables (empty), and `?=` only assigns when
+# undefined.
+LLM_THREADS       ?=
+LLM_THREADS_BATCH ?=
 
 # ── Dev OIDC provider (Authentik in containers) ─────────────────────────────
 # Throwaway Authentik stack (compose.dev.yaml) for the mandatory OIDC login
@@ -71,6 +113,9 @@ OIDC_COMPOSE_CMD  ?= $(OIDC_CTL) compose
 MODEL_REV = $(if $(MODEL_HF_REVISION),$(MODEL_HF_REVISION),main)
 MODEL_URL = https://huggingface.co/$(MODEL_HF_REPO)/resolve/$(MODEL_REV)/$(MODEL_HF_FILE)
 MODEL_PATH = $(MODEL_DIR)/$(MODEL_HF_FILE)
+DRAFT_REV = $(if $(DRAFT_HF_REVISION),$(DRAFT_HF_REVISION),main)
+DRAFT_URL = https://huggingface.co/$(DRAFT_HF_REPO)/resolve/$(DRAFT_REV)/$(DRAFT_HF_FILE)
+DRAFT_PATH = $(MODEL_DIR)/$(DRAFT_HF_FILE)
 
 # Local overrides (LLAMA_SERVER, LLAMA_ENV, MODEL_FILE, …)
 -include Makefile.local
@@ -95,7 +140,7 @@ LLAMA_SERVER ?= $(shell command -v llama-server 2>/dev/null)
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-.PHONY: help dev app model llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check format build start
+.PHONY: help dev app model model-draft llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check check-makefile format build start
 
 help:
 	@echo "Geldlage — make targets:"
@@ -107,7 +152,9 @@ help:
 	@echo "  make oidc-status health check for the dev OIDC provider"
 	@echo "  make oidc-logs  tail the dev OIDC provider logs"
 	@echo "  make model      download the pinned model ($(MODEL_HF_FILE), ~$$(($(MODEL_SIZE) / 1000000000)) GB) — run once"
+	@echo "  make model-draft download the MTP draft head ($(DRAFT_HF_FILE), ~$$(($(DRAFT_SIZE) / 1000000)) MB) — needed for speculative decoding"
 	@echo "  make llm        start llama-server in the background (log: /tmp/llama-server.log)"
+	@echo "                  speculative decoding: $(LLM_SPEC) (MTP head on CPU; LLM_DRAFT_MODEL= for a custom MODEL=, LLM_SPEC= to disable)"
 	@echo "                  reasoning: on by default — disable with make llm LLM_REASONING=off (true/false also accepted)"
 	@echo "  make stop       interactive teardown: llama-server + dev OIDC provider"
 	@echo "  make llm-stop   llama-server-only teardown (no OIDC)"
@@ -120,6 +167,8 @@ help:
 	@echo ""
 	@echo "Model source: $(MODEL_URL)"
 	@echo "Model file:   $(MODEL_PATH)"
+	@echo "Draft source: $(DRAFT_URL)"
+	@echo "Draft file:   $(DRAFT_PATH)"
 	@echo "Server binary: $(LLAMA_SERVER)"
 	@echo "Custom model: make llm MODEL=/path/to/model.gguf"
 
@@ -191,6 +240,75 @@ define model_offer
 	esac
 endef
 
+# Interactive offer used by `llm`: speculative decoding defaults to on, but an
+# install created before it existed (or one that downloaded only the target)
+# has no MTP head yet. Offer the small download instead of silently starting
+# without drafting. Non-tty (CI/pipes) skips the prompt; `llm` then notes the
+# missing head and keeps going — drafting is an optimization, never required.
+define model_draft_offer
+	if [ -t 0 ]; then \
+		printf "Speculative decoding is enabled but no draft head is configured.\n"; \
+		printf "Download %s (%s, ~%s MB) now? [y/N] " "$(DRAFT_HF_REPO)" "$(DRAFT_HF_FILE)" "$$(($(DRAFT_SIZE) / 1000000))"; \
+		read -r answer || answer=""; \
+		case "$$answer" in \
+			y|Y|yes|Yes|YES) $(MAKE) --no-print-directory model-draft || echo "download failed — continuing without speculative decoding" ;; \
+		esac; \
+	fi
+endef
+
+# Resolve the speculative-decoding flags used by `llm`. Runs in the recipe
+# shell with `model` / `model_real` / `pinned_model_real` already set; defines
+# `spec_args` (an array, empty when drafting is off or unsupported) and prints
+# actionable notes when a head is requested but cannot be wired. Kept out of
+# the `llm` recipe so that target stays readable.
+define spec_args_block
+	pinned_target=0; \
+	if [ "$(MODEL_HF_REPO)" = "$(PINNED_MODEL_HF_REPO)" ] && [ "$(MODEL_HF_FILE)" = "$(PINNED_MODEL_HF_FILE)" ]; then pinned_target=1; fi; \
+	pinned_draft=0; \
+	if [ "$(DRAFT_HF_REPO)" = "$(PINNED_DRAFT_HF_REPO)" ] && [ "$(DRAFT_HF_FILE)" = "$(PINNED_DRAFT_HF_FILE)" ]; then pinned_draft=1; fi; \
+	spec_supported=0; \
+	if [ -n "$(LLM_SPEC)" ]; then \
+		spec_help="$$($(LLAMA_ENV) $(LLAMA_SERVER) --help 2>&1 || true)"; \
+		case "$$spec_help" in *'--spec-type'*) spec_supported=1 ;; esac; \
+	fi; \
+	if [ -n "$(LLM_SPEC)" ] && [ "$$spec_supported" = 0 ]; then \
+		echo "note: $(LLAMA_SERVER) has no --spec-type support — starting without speculative decoding (upgrade llama.cpp or set LLM_SPEC=)"; \
+	fi; \
+	want_draft=0; \
+	if [ "$$spec_supported" = 1 ]; then \
+		case ",$(LLM_SPEC)," in *,draft-*) want_draft=1 ;; esac; \
+	fi; \
+	draft=""; \
+	if [ "$$want_draft" = 1 ] && [ -n "$(LLM_DRAFT_MODEL)" ]; then \
+		draft="$(LLM_DRAFT_MODEL)"; \
+	elif [ "$$want_draft" = 1 ] && [ "$$model_real" = "$$pinned_model_real" ] && [ -f "$(DRAFT_FILE)" ] && [ -f "$$(cat $(DRAFT_FILE) 2>/dev/null)" ]; then \
+		draft="$$(cat $(DRAFT_FILE))"; \
+		if [ "$$pinned_target" = 0 ] && [ "$$pinned_draft" = 1 ]; then \
+			echo "note: using draft head $$draft with a target that is not the pinned model — set LLM_DRAFT_MODEL= if it does not match"; \
+		fi; \
+	fi; \
+	if [ "$$want_draft" = 1 ] && [ -z "$$draft" ] && [ -z "$(LLM_DRAFT_MODEL)" ] && [ "$$model_real" = "$$pinned_model_real" ]; then \
+		$(model_draft_offer); \
+		if [ -f "$(DRAFT_FILE)" ] && [ -f "$$(cat $(DRAFT_FILE) 2>/dev/null)" ]; then draft="$$(cat $(DRAFT_FILE))"; fi; \
+	fi; \
+	spec_args=(); \
+	if [ "$$spec_supported" = 1 ]; then \
+		case ",$(LLM_SPEC)," in \
+			*,draft-*) \
+				if [ -n "$$draft" ] && [ -f "$$draft" ]; then \
+					spec_args=(--spec-type "$(LLM_SPEC)" --spec-draft-model "$$draft" --spec-draft-ngl "$(LLM_DRAFT_NGL)" --spec-draft-n-max "$(LLM_DRAFT_N_MAX)"); \
+				elif [ -n "$(LLM_DRAFT_MODEL)" ]; then \
+					echo "note: LLM_DRAFT_MODEL=$(LLM_DRAFT_MODEL): file not found — starting without speculative decoding"; \
+				elif [ "$$pinned_target" = 1 ] && [ "$$model_real" = "$$pinned_model_real" ]; then \
+					echo "note: LLM_SPEC=$(LLM_SPEC) but no draft head configured — run 'make model-draft'; starting without speculative decoding"; \
+				else \
+					echo "note: LLM_SPEC=$(LLM_SPEC) needs a head trained for this target — set LLM_DRAFT_MODEL=/path/to/matching-head.gguf, or LLM_SPEC=ngram-mod (no model needed); 'make model-draft' fetches the pinned head if it is compatible; starting without MTP drafting"; \
+				fi ;; \
+			*) spec_args=(--spec-type "$(LLM_SPEC)") ;; \
+		esac; \
+	fi
+endef
+
 # Hint for when llama-server is already running and `dev`/`llm` must leave
 # it as-is: the running server's actual reasoning flags are unknowable from
 # the outside, so compare what is visible — this invocation's
@@ -246,11 +364,17 @@ llm:
 		echo "no usable model after setup — aborting (expected path recorded in $(MODEL_FILE))"; \
 		exit 1; \
 	fi; \
+	model_real="$$(readlink -f "$$model" 2>/dev/null || echo "$$model")"; \
+	pinned_model_real="$$(readlink -f "$(MODEL_PATH)" 2>/dev/null || echo "$(MODEL_PATH)")"; \
 	if [ -z "$(LLAMA_SERVER)" ]; then \
 		echo "llama-server not found on PATH."; \
 		echo "Install llama.cpp (CUDA build for GPU) or set LLAMA_SERVER=/path/to/llama-server"; \
 		exit 1; \
 	fi; \
+	$(spec_args_block); \
+	thread_args=""; \
+	if [ -n "$(LLM_THREADS)" ]; then thread_args="-t $(LLM_THREADS)"; fi; \
+	if [ -n "$(LLM_THREADS_BATCH)" ]; then thread_args="$$thread_args -tb $(LLM_THREADS_BATCH)"; fi; \
 	if $(LLAMA_ENV) $(LLAMA_SERVER) --list-devices 2>/dev/null | grep -qE "CUDA0|Vulkan0|ROCm|SYCL0"; then \
 		gpu_args="-ngl auto --fit on"; \
 		echo "GPU detected — starting with GPU offload"; \
@@ -280,7 +404,7 @@ llm:
 	if [ "$(LLM_REASONING_FLAG)" = "on" ]; then \
 		reasoning_args="$$reasoning_args --reasoning-budget $(LLM_REASONING_BUDGET)"; \
 	fi; \
-	$(LLAMA_ENV) nohup $(LLAMA_SERVER) -m "$$model" -c $(LLM_CTX) -np 1 -fa on -ctk q8_0 -ctv q8_0 $$gpu_args $$reasoning_args --host $(LLM_HOST) --port $(LLM_PORT) --no-webui > /tmp/llama-server.log 2>&1 & \
+	$(LLAMA_ENV) nohup $(LLAMA_SERVER) -m "$$model" -c $(LLM_CTX) -np 1 $$thread_args -fa on -ctk q8_0 -ctv q8_0 $$gpu_args $${spec_args[@]+"$${spec_args[@]}"} $$reasoning_args --host $(LLM_HOST) --port $(LLM_PORT) --no-webui > /tmp/llama-server.log 2>&1 & \
 	pid=$$!; \
 	echo "pid $$pid — log: /tmp/llama-server.log"; \
 	echo $$pid > /tmp/llama-server.pid; \
@@ -315,6 +439,47 @@ model:
 	mv "$(MODEL_PATH).part" "$(MODEL_PATH)"; \
 	readlink -f "$(MODEL_PATH)" > $(MODEL_FILE); \
 	echo "Model ready: $$(cat $(MODEL_FILE)) (recorded in $(MODEL_FILE))"
+	@case ",$(LLM_SPEC)," in \
+		*,draft-*) \
+			if [ -n "$(MODEL)" ]; then \
+				echo "note: MODEL=$(MODEL) is a custom target — the pinned MTP head is not downloaded; set LLM_DRAFT_MODEL=/path/to/matching-head.gguf or LLM_SPEC=ngram-mod"; \
+			elif [ -n "$(LLM_DRAFT_MODEL)" ]; then \
+				echo "note: LLM_DRAFT_MODEL=$(LLM_DRAFT_MODEL) is set — not downloading the pinned MTP head"; \
+			elif [ "$(MODEL_HF_REPO)" != "$(PINNED_MODEL_HF_REPO)" ] || [ "$(MODEL_HF_FILE)" != "$(PINNED_MODEL_HF_FILE)" ]; then \
+				echo "note: speculative decoding uses the pinned MTP head ($(PINNED_MODEL_HF_REPO)/$(PINNED_MODEL_HF_FILE)), target is $(MODEL_HF_REPO)/$(MODEL_HF_FILE) — run 'make model-draft' if that head is compatible, or set DRAFT_HF_REPO/DRAFT_HF_FILE"; \
+			elif [ -f "$(MODEL_FILE)" ] && [ "$$(readlink -f "$$(cat $(MODEL_FILE))" 2>/dev/null || echo '')" != "$$(readlink -f "$(MODEL_PATH)" 2>/dev/null || echo '')" ]; then \
+				echo "note: configured model is not the pinned download — not fetching the pinned MTP head; set LLM_DRAFT_MODEL=/path/to/matching-head.gguf or LLM_SPEC=ngram-mod"; \
+			else \
+				$(MAKE) --no-print-directory model-draft; \
+			fi ;; \
+	esac
+
+# Download the MTP draft head (same pinned repo/revision as the target).
+# For another model's head, override DRAFT_HF_REPO / DRAFT_HF_FILE; the
+# revision then defaults to that repo's default branch (pass
+# DRAFT_HF_REVISION=<sha> to pin it).
+model-draft:
+	@if [ -f "$(DRAFT_FILE)" ] && [ -f "$$(cat $(DRAFT_FILE))" ]; then \
+		echo "MTP head already configured: $$(cat $(DRAFT_FILE))"; \
+		exit 0; \
+	fi; \
+	mkdir -p $(MODEL_DIR); \
+	url="$(DRAFT_URL)"; \
+	if [ -n "$${HF_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $$HF_TOKEN"); \
+	else auth=(); fi; \
+	echo "Downloading $(DRAFT_HF_REPO)/$(DRAFT_HF_FILE) (~$$(($(DRAFT_SIZE) / 1000000)) MB)…"; \
+	echo "  $$url"; \
+	curl -L -C - --fail --progress-bar $${auth[@]+"$${auth[@]}"} -o "$(DRAFT_PATH).part" "$$url" || { \
+		echo "download failed (resumable — re-run 'make model-draft' to continue)"; exit 1; }; \
+	if [ "$$(stat -c %s "$(DRAFT_PATH).part")" -lt 100000000 ]; then \
+		echo "downloaded file suspiciously small — aborting"; exit 1; \
+	fi; \
+	if [ "$$(head -c 4 "$(DRAFT_PATH).part")" != "GGUF" ]; then \
+		echo "downloaded file is not a GGUF — aborting"; exit 1; \
+	fi; \
+	mv "$(DRAFT_PATH).part" "$(DRAFT_PATH)"; \
+	readlink -f "$(DRAFT_PATH)" > $(DRAFT_FILE); \
+	echo "MTP head ready: $$(cat $(DRAFT_FILE)) (recorded in $(DRAFT_FILE))"
 
 llm-wait:
 	@echo -n "waiting for llama-server"; \
@@ -466,6 +631,22 @@ check:
 	bun run typecheck
 	bun run lint
 	bun run format:check
+
+# Parse the model/LLM recipes without running them (CI has no llama-server or
+# model). `make -n` still executes logical lines that contain `$(MAKE)`, so
+# recursive calls are replaced with `true` first; bash's parser then catches
+# broken quoting/continuations that make's own dry run would not.
+check-makefile:
+	@tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	sed 's/\$$(MAKE)/true/g' Makefile > "$$tmp"; \
+	$(MAKE) --no-print-directory -f "$$tmp" help > /dev/null; \
+	for target in model model-draft llm; do \
+		$(MAKE) --no-print-directory -f "$$tmp" -n "$$target" \
+			MODEL=/tmp/geldlage-check-model.gguf \
+			LLAMA_SERVER=/bin/true LLAMA_ENV= LLM_SPEC=draft-mtp,ngram-mod \
+			| bash -n || { echo "$$target: recipe is not valid bash"; exit 1; }; \
+	done; \
+	echo "Makefile recipes parse: model, model-draft, llm"
 
 format:
 	bun run format

@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.27.0
+
+### Added
+
+- **speculative decoding on by default for the pinned model**: `make model-draft`
+  downloads the model-specific MTP head (`mtp-Qwen3.8-27B-Q4_0.gguf`, ~1.7 GB)
+  from the same pinned repository/revision as the target and records it in
+  `.llm-draft`, and `make model` fetches it for the pinned pair when `LLM_SPEC`
+  asks for a draft head. `make llm` enables
+  `--spec-type draft-mtp,ngram-mod --spec-draft-ngl 0 --spec-draft-n-max 3`
+  only when the target is the model `make model` downloaded; the head runs on
+  the CPU so it never evicts target layers on an 8 GB card. On the reference
+  machine a 20-item app-shaped batch dropped from 432 s to 260 s
+  (3.53 → 4.91 t/s decode) with identical labels, and a 40-item re-check
+  stayed in the same accuracy band. Custom targets get a matching-head hint
+  (`LLM_DRAFT_MODEL=/path/to/matching-head.gguf`) or model-free drafting
+  (`LLM_SPEC=ngram-mod`), the `--spec-type` capability probe degrades cleanly
+  on older llama.cpp builds, and existing installs are offered the missing
+  download interactively. See [README.md](README.md) and
+  [docs/operations.md](docs/operations.md).
+
+### Changed
+
+- **LLM thread flags are opt-in**: `LLM_THREADS` / `LLM_THREADS_BATCH` are
+  empty by default so llama.cpp auto-detects; set them with a plain `=` in
+  `Makefile.local` on the reference box (measured neutral there).
+- **CI validates the Makefile**: a new `check-makefile` target dry-runs the
+  `model`, `model-draft`, and `llm` recipes and checks them with `bash -n`, so
+  Makefile changes are covered even though the runner has no llama-server or
+  model.
+
 ## v1.26.0
 
 ### Added

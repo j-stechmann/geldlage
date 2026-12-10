@@ -21,7 +21,8 @@ into Ollama's GPU-capable llama-server binary:
 | `make oidc-down` / `oidc-stop`             | `docker compose down` (no `-v`): containers removed, the `authentik-db` named volume keeps the provisioned client; next `make oidc` re-creates from the current `compose.dev.env`                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `make oidc-status` / `make oidc-logs`      | Health check / log tail for the dev provider                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `make oidc-teardown-legacy`                | One-time pre-rebrand cleanup: removes the old `dkb-analytics-dev-oidc` compose stack (no-op when absent, exits 0); runs automatically before `make oidc`. The orphaned `dkb-analytics-dev-oidc_authentik-db` volume is kept — `docker volume rm` by hand if you want it gone                                                                                                                                                                                                                                                                                                                        |
-| `make model`                               | Downloads the pinned GGUF from Hugging Face: resumable (`curl -L -C -`), sanity-gated (≥ 1 GB + `GGUF` magic bytes), records the absolute path in `.llm-model`; accepts `MODEL=/path` or `HF_TOKEN` for gated repos                                                                                                                                                                                                                                                                                                                                                                                 |
+| `make model`                               | Downloads the pinned GGUF from Hugging Face: resumable (`curl -L -C -`), sanity-gated (≥ 1 GB + `GGUF` magic bytes), records the absolute path in `.llm-model`; accepts `MODEL=/path` or `HF_TOKEN` for gated repos; also runs `make model-draft` when the target is the pinned pair, `LLM_SPEC` wants a draft head, and `LLM_DRAFT_MODEL` is unset                                                                                                                                                                                                                                                 |
+| `make model-draft`                         | Downloads the MTP draft head from the same pinned repo/revision: resumable, sanity-gated (≥ 100 MB + `GGUF` magic bytes), records the absolute path in `.llm-draft`; override `DRAFT_HF_REPO`/`DRAFT_HF_FILE` for another model's head (its revision then defaults to that repo's default branch; pass `DRAFT_HF_REVISION=<sha>` to pin it)                                                                                                                                                                                                                                                         |
 | `make llm`                                 | Starts llama-server in the background: GPU auto-detection via `--list-devices` (CUDA/Vulkan/ROCm/SYCL → `-ngl auto --fit on`, else `-ngl 0` with a loud CPU warning), pid + log in `/tmp`                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `make llm-wait`                            | Polls `/health` up to 120 × 2 s; detects a dead PID and dumps log tail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `make llm-kill`                            | Pidfile-targeted llama-server teardown with no health-check verdict — used by the `dev` trap and `stop`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -59,13 +60,38 @@ Key llama-server flags and why:
   as well: the client cannot reserve `max_tokens` for an unbounded trace.
 - `-fa on -ctk q8_0 -ctv q8_0` — flash attention with quantized KV cache;
   `-np 1` — single parallel slot (the app sends one batch at a time).
+- `-t 6 -tb 12` (optional, `LLM_THREADS`/`LLM_THREADS_BATCH`) — generation on
+  the 6 physical cores, prompt processing on all 12 threads. Off by default so
+  llama.cpp auto-detects; set them in `Makefile.local` on the reference box
+  with a plain `=` (`LLM_THREADS = 6`, `LLM_THREADS_BATCH = 12`) — `?=` there
+  is a no-op because the Makefile already defines them (empty) — measured
+  neutral there, so no loss either way.
+- `--spec-type draft-mtp,ngram-mod` with `--spec-draft-model <mtp-head.gguf>`,
+  `--spec-draft-ngl 0`, `--spec-draft-n-max 3` — MTP head on the **CPU** plus
+  ngram drafting. The head on the GPU would evict target layers on an 8 GB
+  card; CPU drafting measured ~3.5 → ~4.8 t/s decode with identical labels
+  (20-item app-shaped batch: 432 s → 260 s). `ngram-mod` needs no extra
+  model and helps the repetitive label JSON. Set `LLM_SPEC=` to disable.
+  The head is model-specific: `make llm` attaches it only when the target is
+  the path `make model` downloaded, so a `MODEL=` path to another model gets
+  no implicit head — set `LLM_DRAFT_MODEL=/path/to/matching-head.gguf` there
+  (or use `LLM_SPEC=ngram-mod`). A different repo/quant selected via
+  `MODEL_HF_*` reuses `.llm-draft` and prints a note when it is the default
+  pinned head. Interactive `make dev`/`make llm` offers the missing-head
+  download; non-interactive runs start without drafting.
+  Note: the first request after model load is several times slower at prompt
+  processing (~30 t/s vs ~200+ warm) on both mainline and forks — expected
+  warm-up, not a misconfiguration.
 - `--no-webui` — API only.
 
 The model is **pinned**: one exact GGUF file (`ggml-org/Qwen3.8-27B-GGUF`,
-`Qwen3.8-27B-Q4_K_M.gguf`, ~19 GB) at a pinned Hugging Face revision. The
+`Qwen3.8-27B-Q4_K_M.gguf`, ~19 GB) at a pinned Hugging Face revision, plus
+the MTP head (`mtp-Qwen3.8-27B-Q4_0.gguf`, ~1.7 GB) from the same revision
+when speculative decoding is enabled. The
 reference machine it is sized for: Ryzen 5 5600X, 32 GB RAM, RTX 3070 Ti
 (8 GB VRAM) — the 27B Q4_K_M partially offloads (~8 GB of ~18 GB), so
-generation runs CPU-bound at ~3.5–4 t/s; the reasoning budget and timeout
+generation is CPU-bound (~3.5–4 t/s without speculative decoding, ~4.8 t/s
+with it); the reasoning budget and timeout
 defaults are derived from that. No
 Ollama is involved anywhere — the app only requires an OpenAI-compatible
 endpoint. Recipes use bash (`SHELL := /bin/bash`, `-o pipefail`); the
@@ -176,8 +202,8 @@ superseding the no-auth posture of [ADR-0031](adr/adr-0031-no-auth-local-first-p
   (`make model`), LLM calls to llama-server (127.0.0.1 in local dev), and the
   OIDC provider round-trips you configured.
 - `.gitignore` and `.dockerignore` exclude `data/`, `*.db*`, `.env*`,
-  `compose.dev.env`, `models/`, `.llm-model`, `Makefile.local` — bank data
-  and machine state never leave the machine.
+  `compose.dev.env`, `models/`, `.llm-model`, `.llm-draft`, `Makefile.local` —
+  bank data and machine state never leave the machine.
 - **File permissions on multi-user hosts**: the SQLite database (WAL) and
   `.env` hold plaintext financial data and the session secret — keep them
   owner-only (`umask 077`, `chmod 600 data/* .env`; Docker deployments are

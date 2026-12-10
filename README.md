@@ -83,7 +83,27 @@ override keeps the pinned `ggml-org` revision (a different repo's history
 usually doesn't contain it — pass `MODEL_HF_REVISION=` when switching repos).
 
 Gated repos need a token: `HF_TOKEN=hf_xxx make model`. Any local GGUF works
-too: `make llm MODEL=/path/to/model.gguf`.
+too: `make llm MODEL=/path/to/model.gguf`. A `MODEL=` path that isn't the
+pinned download runs without MTP drafting by default — the pinned head only
+matches the pinned model — so point `LLM_DRAFT_MODEL=/path/to/head.gguf` at a
+head trained for your model, or use `LLM_SPEC=ngram-mod` for model-free
+drafting.
+
+**Speculative decoding:** `make model-draft` downloads the MTP head
+(`mtp-Qwen3.8-27B-Q4_0.gguf`, ~1.7 GB) from the same pinned repo/revision
+and records it in `.llm-draft`; `make model` also fetches it for the pinned
+target when `LLM_SPEC` contains `draft-`. `make llm` then enables
+`--spec-type draft-mtp,ngram-mod` whenever the target is the model
+`make model` downloaded (a `MODEL=` path to a different model gets no
+implicit head). Existing
+installs: interactive `make dev`/`make llm` offers the head download;
+non-interactive runs keep working without drafting until you run
+`make model-draft` once. The head runs on the **CPU**
+(`--spec-draft-ngl 0`): on the 8 GB reference card it would otherwise evict
+target layers, and CPU drafting still measured **~3.5 → ~4.8 t/s** decode
+with identical labels on the 20-item app-shaped batch (`ngram-mod` needs no
+model and helps the repetitive label JSON). Disable with `LLM_SPEC=`;
+`LLM_DRAFT_N_MAX=3` is the measured sweet spot (2 and 4 were slower).
 
 The Makefile auto-detects GPU support via `--list-devices`: a CUDA/Vulkan/
 ROCm-capable llama-server runs with GPU offload, a CPU-only build runs on
@@ -99,9 +119,14 @@ LLAMA_ENV = GGML_BACKEND_PATH=/usr/lib/ollama/cuda_v13/libggml-cuda.so LD_LIBRAR
 Start llama-server by hand instead:
 
 ```bash
+# Optional on the reference box: -t 6 -tb 12 (6 physical cores / 12 threads).
+# llama.cpp auto-detects threads by default, so they are omitted here.
 llama-server -m <model.gguf> \
   -c 8192 -np 1 -fa on -ctk q8_0 -ctv q8_0 \
-  -ngl auto --fit on --reasoning on --reasoning-budget 1024 \
+  -ngl auto --fit on \
+  --spec-type draft-mtp,ngram-mod \
+  --spec-draft-model <mtp-head.gguf> --spec-draft-ngl 0 --spec-draft-n-max 3 \
+  --reasoning on --reasoning-budget 1024 \
   --host 127.0.0.1 --port 8080 --no-webui
 ```
 
@@ -242,6 +267,24 @@ services:
 volumes:
   geldlage-data:
   llama-models:
+```
+
+Speculative decoding is optional but recommended on the reference hardware:
+mount the target and the matching MTP head, then override the service
+`command` with
+
+```yaml
+command:
+  - -m
+  - /models/Qwen3.8-27B-Q4_K_M.gguf
+  - --spec-type
+  - draft-mtp,ngram-mod
+  - --spec-draft-model
+  - /models/mtp-Qwen3.8-27B-Q4_0.gguf
+  - --spec-draft-ngl
+  - "0" # keep the head on the CPU on 8 GB cards
+  - --spec-draft-n-max
+  - "3"
 ```
 
 The database schema is created automatically on first boot.
