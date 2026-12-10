@@ -140,7 +140,7 @@ LLAMA_SERVER ?= $(shell command -v llama-server 2>/dev/null)
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-.PHONY: help dev app model model-draft llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check format build start
+.PHONY: help dev app model model-draft llm llm-kill stop llm-stop llm-status oidc oidc-teardown-legacy oidc-down oidc-stop oidc-status oidc-logs test check check-makefile format build start
 
 help:
 	@echo "Geldlage — make targets:"
@@ -631,6 +631,22 @@ check:
 	bun run typecheck
 	bun run lint
 	bun run format:check
+
+# Parse the model/LLM recipes without running them (CI has no llama-server or
+# model). `make -n` still executes logical lines that contain `$(MAKE)`, so
+# recursive calls are replaced with `true` first; bash's parser then catches
+# broken quoting/continuations that make's own dry run would not.
+check-makefile:
+	@tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	sed 's/\$$(MAKE)/true/g' Makefile > "$$tmp"; \
+	$(MAKE) --no-print-directory -f "$$tmp" help > /dev/null; \
+	for target in model model-draft llm; do \
+		$(MAKE) --no-print-directory -f "$$tmp" -n "$$target" \
+			MODEL=/tmp/geldlage-check-model.gguf \
+			LLAMA_SERVER=/bin/true LLAMA_ENV= LLM_SPEC=draft-mtp,ngram-mod \
+			| bash -n || { echo "$$target: recipe is not valid bash"; exit 1; }; \
+	done; \
+	echo "Makefile recipes parse: model, model-draft, llm"
 
 format:
 	bun run format

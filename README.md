@@ -119,8 +119,10 @@ LLAMA_ENV = GGML_BACKEND_PATH=/usr/lib/ollama/cuda_v13/libggml-cuda.so LD_LIBRAR
 Start llama-server by hand instead:
 
 ```bash
+# Optional on the reference box: -t 6 -tb 12 (6 physical cores / 12 threads).
+# llama.cpp auto-detects threads by default, so they are omitted here.
 llama-server -m <model.gguf> \
-  -c 8192 -np 1 -t 6 -tb 12 -fa on -ctk q8_0 -ctv q8_0 \
+  -c 8192 -np 1 -fa on -ctk q8_0 -ctv q8_0 \
   -ngl auto --fit on \
   --spec-type draft-mtp,ngram-mod \
   --spec-draft-model <mtp-head.gguf> --spec-draft-ngl 0 --spec-draft-n-max 3 \
