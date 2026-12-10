@@ -10,7 +10,11 @@ const envSchema = z.object({
   LLM_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(20),
   LLM_MAX_RETRIES: z.coerce.number().int().min(0).default(2),
   /**
-   * Per-request timeout. Default 900 s, sized for the reference machine
+   * Per-completion timeout, armed on the first response frame (once
+   * llama-server starts answering), not at request send — queueing behind
+   * the single slot and connection setup do not consume it. Before the
+   * first frame the request stays bounded by undici's fixed 300 s
+   * header/body timers. Default 900 s, sized for the reference machine
    * (Ryzen 5 5600X + RTX 3070 Ti, ~3.5–4 t/s generation): the theoretical
    * ceiling at the default batch size (1024-token trace reserve + full
    * 96-token/item label JSON ≈ 2944 tokens ≈ 740–840 s) plus prompt eval
