@@ -57,13 +57,16 @@ interface ChatBody {
   /** llama.cpp extension: pins the server's per-request thinking cap. */
   reasoning_budget_tokens?: number
   /**
-   * Streaming keeps undici's fixed 300 s headersTimeout from firing while
-   * the server computes the batch: with `stream: true` llama-server flushes
-   * SSE headers immediately and emits a delta per token, so both of
-   * undici's timers (headersTimeout / bodyTimeout) reset chunk by chunk.
-   * LLM_TIMEOUT_MS via AbortSignal.timeout is the deadline while deltas
-   * keep arriving — a stream that stalls for >300 s instead fails
-   * bodyTimeout (UND_ERR_BODY_TIMEOUT), which retries as transient.
+   * Streaming keeps undici's fixed 300 s timers from killing a slow batch:
+   * with `stream: true` llama-server sends nothing while the request waits
+   * for a slot, then flushes the SSE headers at slot assignment and emits a
+   * delta per token — headersTimeout bounds the queue wait, bodyTimeout
+   * resets chunk by chunk during prompt eval/generation. The completion
+   * deadline (lib/llm/deadline.ts) is armed on the first SSE data frame
+   * (first generated token), so queue/connect/prompt-eval time does not
+   * consume LLM_TIMEOUT_MS; once armed it is a total budget, not an idle
+   * timeout — a stream that stalls for >300 s instead fails bodyTimeout
+   * (UND_ERR_BODY_TIMEOUT), which retries as transient.
    */
   stream: true
 }

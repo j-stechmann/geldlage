@@ -46,9 +46,10 @@ Key llama-server flags and why:
   sides default to 1024, sized for the reference machine (Ryzen 5 5600X,
   32 GB RAM, RTX 3070 Ti — 27B Q4_K_M at ~3.5–4 t/s): the model's typical
   traces fit, and the theoretical worst case (full cap + 96-token/item
-  label JSON + prompt eval) stays inside the app's 900 s
-  `LLM_TIMEOUT_MS` (timeouts are never retried; a substantially raised
-  `LLM_BATCH_SIZE` can push past it). For app requests the server flag is
+  label JSON) stays inside the app's 900 s completion deadline
+  `LLM_TIMEOUT_MS` (prompt eval precedes the first frame and is bounded
+  separately by undici's 300 s body timer; timeouts are never retried, and
+  a substantially raised `LLM_BATCH_SIZE` can push past it). For app requests the server flag is
   only a fallback cap: the client pins the per-request thinking cap
   (llama.cpp's `reasoning_budget_tokens`) to its own
   `LLM_REASONING_BUDGET`, so a mismatch cannot truncate app JSON —

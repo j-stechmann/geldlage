@@ -71,14 +71,17 @@ completions to `${LLM_BASE_URL}/v1/chat/completions`
   whole batch to finish generating, and Node's fetch (undici) enforces
   its own fixed 300 s header/body timers that `LLM_TIMEOUT_MS` cannot
   extend — anything slower than 300 s to first byte died with
-  `UND_ERR_HEADERS_TIMEOUT`. With streaming, llama-server flushes SSE
-  headers immediately and emits one delta per token, so undici's timers
-  reset chunk by chunk. `LLM_TIMEOUT_MS` is a completion deadline armed by
-  the shared `createLlmDeadline` helper (lib/llm/deadline.ts) on the **first
-  response frame**, not at request send, so queueing behind the single
-  llama-server slot and connection setup do not consume the generation
-  budget; before that first frame the request stays bounded by undici's
-  fixed 300 s header/body timers. One exception: if the stream stalls
+  `UND_ERR_HEADERS_TIMEOUT`. With streaming, llama-server sends nothing
+  while the request waits for the single slot (no status, no headers),
+  then flushes the SSE headers once a slot is assigned and emits one delta
+  per token — undici's `headersTimeout` bounds the queue wait and its
+  `bodyTimeout` covers prompt eval and generation. `LLM_TIMEOUT_MS` is a
+  completion deadline armed by the shared `createLlmDeadline` helper
+  (lib/llm/deadline.ts) on the **first response frame** (the first
+  generated token, i.e. after prompt eval), not at request send, so
+  queueing behind the single llama-server slot and connection setup do not
+  consume the generation budget; before that first frame the request stays
+  bounded by undici's fixed 300 s header/body timers. One exception: if the stream stalls
   outright (no bytes for undici's 300 s `bodyTimeout`), the read fails with
   `UND_ERR_BODY_TIMEOUT` — classified as a transient network error and
   retried, never as a timeout. The client accumulates `choices[0].delta.content` frames and

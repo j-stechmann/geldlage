@@ -17,9 +17,11 @@ const envSchema = z.object({
    * header/body timers. Default 900 s, sized for the reference machine
    * (Ryzen 5 5600X + RTX 3070 Ti, ~3.5–4 t/s generation): the theoretical
    * ceiling at the default batch size (1024-token trace reserve + full
-   * 96-token/item label JSON ≈ 2944 tokens ≈ 740–840 s) plus prompt eval
-   * must fit, because timeouts are never retried — the caller marks the
-   * rows failed. A raised LLM_BATCH_SIZE can push the worst case past it.
+   * 96-token/item label JSON ≈ 2944 tokens ≈ 740–840 s) must fit, because
+   * timeouts are never retried — the caller marks the rows failed. Prompt
+   * eval is not charged: it precedes the first frame and is bounded
+   * separately by undici's 300 s body timer. A raised LLM_BATCH_SIZE can
+   * push the worst case past it.
    */
   LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).default(900_000),
   LLM_CTX: z.coerce.number().int().min(1024).default(8192),
