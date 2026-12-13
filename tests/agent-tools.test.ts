@@ -658,7 +658,7 @@ describe("calculator", () => {
   })
 
   it("treats % as division remainder, not a percent sign", async () => {
-    // expr-eval's % is modulo: a model reading it as "percent of" would get
+    // expr-eval-fork's % is modulo: a model reading it as "percent of" would get
     // a plausible but wrong "verified" result, so the semantics are pinned
     // here and spelled out in the tool description.
     expect((await run("150 % 40")).result).toBe(30)
@@ -687,7 +687,7 @@ describe("calculator", () => {
     await expect(run("x")).rejects.toThrow(/invalid expression/)
   })
 
-  it("rejects expr-eval's non-arithmetic grammar", async () => {
+  it("rejects expr-eval-fork's non-arithmetic grammar", async () => {
     // The parser instance is narrowed to pure arithmetic: built-in functions
     // (including random()), constants, comparisons, string concatenation and
     // array indexing must never reach the model as a "verified" number.
@@ -703,7 +703,7 @@ describe("calculator", () => {
   })
 
   it("rejects non-finite results (division by zero)", async () => {
-    // expr-eval follows JS arithmetic, so 1/0 is Infinity: the tool must
+    // expr-eval-fork follows JS arithmetic, so 1/0 is Infinity: the tool must
     // not hand the model an "infinite" number and have it read it as real.
     await expect(run("1 / 0")).rejects.toThrow(/not a finite number/)
     await expect(run("0 / 0")).rejects.toThrow(/not a finite number/)

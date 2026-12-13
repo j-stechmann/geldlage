@@ -1,4 +1,4 @@
-import { Parser } from "expr-eval"
+import { Parser } from "expr-eval-fork"
 import type { AgentTool } from "@/lib/agent/types"
 
 /**
@@ -13,11 +13,13 @@ import type { AgentTool } from "@/lib/agent/types"
  * `ctx.uid` scoping of the other tools is a no-op here (the parameter
  * exists only because the shared AgentTool interface demands it).
  *
- * Evaluation goes through expr-eval's own recursive-descent parser — not
- * eval()/Function — so a model-generated string stays inert beyond
- * arithmetic. expr-eval out of the box also ships a rich non-arithmetic
- * grammar (trig and rounding functions, `random()`, `PI`, comparisons,
- * string concatenation, array indexing) with no way to opt out of the
+ * Evaluation goes through expr-eval-fork's own recursive-descent parser —
+ * not eval()/Function — so a model-generated string stays inert beyond
+ * arithmetic. The maintained fork replaces expr-eval 2.0.2, which has
+ * unpatched code-execution and prototype-pollution advisories. Like
+ * upstream, the fork ships a rich non-arithmetic grammar (trig and
+ * rounding functions, `random()`, `PI`, comparisons, string
+ * concatenation, array indexing) with no way to opt out of the
  * function/constant dictionaries, so the parser is narrowed here to pure
  * arithmetic: the operator options make every non-arithmetic group fail
  * at tokenize time with a clean parse error, and the remaining operator/
@@ -44,7 +46,7 @@ export interface CalculatorResult {
 const signUnaryOps = new Set(["-", "+"])
 
 /**
- * expr-eval's typed `operators` option covers operator *groups* only —
+ * expr-eval-fork's typed `operators` option covers operator *groups* only —
  * the function/constant dictionaries and the per-name unary math functions
  * have no opt-out, so the parser instance is additionally pruned. Both
  * mechanisms combined: options give clean tokenize-time errors for the
