@@ -1,5 +1,38 @@
 # Changelog
 
+## v1.27.2
+
+### Security
+
+- **dependency security update clears all `bun audit` findings**: `bun audit`
+  reported 106 vulnerabilities (6 critical, 32 high, 59 moderate, 9 low)
+  before this release and none after it. The direct runtime fixes are
+  Next.js 16.3.3 → 16.5.1 with a matching `eslint-config-next` (critical
+  unauthenticated RCE in image optimization for SVG input, plus RCE in
+  `use cache` and in `next/og`, image-optimization SSRF, cache poisoning
+  and DoS), React/ReactDOM 19.3.1, Zod 4.5.4 → 4.6.7 (memory exhaustion
+  while validating oversized constrained collections) and `sharp` 0.35.6
+  (librsvg CVE). The unmaintained `expr-eval` 2.0.2 — which carries
+  unpatched code-execution and prototype-pollution advisories — is
+  replaced by `expr-eval-fork` 3.0.3; the calculator's arithmetic-only
+  parser narrowing is unchanged. Dev/test tooling moves to Vitest 4.1.12
+  and Vite 8.4.2 (CVE-2026-140097, a dev-server RCE when the server is
+  exposed to the network, plus `@vitest/mocker` code-injection and Vite
+  fs/middleware fixes), `shadcn` 4.24.1 is now a devDependency, and a
+  scoped override pins `@esbuild-kit/core-utils`'s `esbuild` to ^0.25.12
+  for the last dev-only advisory. No application behavior changes.
+
+### Changed
+
+- **routine dependency refresh and Bun 1.4.5**: patch/minor bumps across
+  the runtime and dev tree (`@base-ui/react`, TanStack Query/Table,
+  better-sqlite3 13.2, Drizzle 0.45.4/0.31.11, jose, openid-client, Tailwind
+  4.3.5, Prettier, Testing Library, `@types/*`, fast-check), and
+  `.bun-version`, the Docker builder image and CI move to Bun 1.4.5.
+  `vitest.config.ts` uses `import.meta.dirname` instead of `__dirname` to
+  clear a Vite 8.4 warning. TypeScript 7, ESLint 10, Vitest 5, jsdom 31,
+  jest-dom 8 and `@types/node` 26 remain deferred to separate updates.
+
 ## v1.27.1
 
 ### Fixed

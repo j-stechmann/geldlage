@@ -14,7 +14,7 @@ vs. common knowledge — the vendored docs under
 
 | Piece      | Choice                                                                                                                         |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Framework  | Next.js 16.3.3, React 19 ([ADR-0001](adr/adr-0001-bun-toolchain.md))                                                           |
+| Framework  | Next.js 16.5.1, React 19 ([ADR-0001](adr/adr-0001-bun-toolchain.md))                                                           |
 | Styling    | Tailwind v4 (CSS-first, no config file), oklch palette, `font-serif` body                                                      |
 | Components | shadcn/ui "base-nova" style on **`@base-ui/react`** — not Radix ([ADR-0024](adr/adr-0024-ui-stack-tailwind-shadcn-base-ui.md)) |
 | Data       | React Query 5 ([ADR-0023](adr/adr-0023-client-components-react-query.md))                                                      |
