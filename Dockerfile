@@ -7,7 +7,7 @@
 # (CVE-2026-111497, Node.js security releases 2026-10-21).
 FROM node:24.22.1-bookworm-slim AS builder
 
-COPY --from=oven/bun:1.4.0 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.5 /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /app
 
