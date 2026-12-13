@@ -141,8 +141,8 @@ production on the first `getDb()`; development re-checks migrations on every
 
 | Layer                     | Choice                                                    | Where documented                                                               |
 | ------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Runtime / package manager | Bun (`.bun-version` 1.4.0)                                | [ADR-0001](adr/adr-0001-bun-toolchain.md)                                      |
-| Framework                 | Next.js 16.3.3, React 19                                  | [ADR-0001](adr/adr-0001-bun-toolchain.md), [frontend.md](frontend.md)          |
+| Runtime / package manager | Bun (`.bun-version` 1.4.5)                                | [ADR-0001](adr/adr-0001-bun-toolchain.md)                                      |
+| Framework                 | Next.js 16.5.1, React 19                                  | [ADR-0001](adr/adr-0001-bun-toolchain.md), [frontend.md](frontend.md)          |
 | Language                  | TypeScript 6, `strict: true`                              | [ADR-0001](adr/adr-0001-bun-toolchain.md)                                      |
 | Database                  | SQLite via better-sqlite3 13, drizzle-orm 0.45            | [ADR-0004](adr/adr-0004-better-sqlite3-wal-singleton.md)                       |
 | CSV parsing               | PapaParse, `delimiter: ";"`, header-mode off              | [csv-import.md](csv-import.md)                                                 |
